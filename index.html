@@ -1,0 +1,59 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>music-curator</title>
+    <meta
+      name="description"
+      content="Read-only music library auditor and Are.na-inspired archival dashboard for Jellyfin and Control4 libraries."
+    />
+    <meta property="og:title" content="music-curator" />
+    <meta
+      property="og:description"
+      content="Read-only music library auditor and Are.na-inspired archival dashboard for Jellyfin and Control4 libraries."
+    />
+    <meta property="og:type" content="website" />
+    <meta name="twitter:card" content="summary_large_image" />
+    <script>
+      (function () {
+        try {
+          var stored = localStorage.getItem('mc-theme-mode') || 'light';
+          var valid = ['light', 'dark', 'dawn', 'dusk', 'system', 'twilight'];
+          var mode = valid.indexOf(stored) !== -1 ? stored : 'light';
+          var resolved = mode;
+          if (mode === 'system') {
+            resolved =
+              window.matchMedia &&
+              window.matchMedia('(prefers-color-scheme: dark)').matches
+                ? 'dark'
+                : 'light';
+          } else if (mode === 'twilight') {
+            var now = new Date();
+            var mins = now.getHours() * 60 + now.getMinutes();
+            if (mins >= 330 && mins < 480) resolved = 'dawn';
+            else if (mins >= 480 && mins < 1050) resolved = 'light';
+            else if (mins >= 1050 && mins < 1200) resolved = 'dusk';
+            else resolved = 'dark';
+          }
+          var root = document.documentElement;
+          root.setAttribute('data-theme', resolved);
+          root.setAttribute('data-theme-mode', mode);
+          if (resolved === 'dark' || resolved === 'dusk') {
+            root.classList.add('dark');
+            root.style.colorScheme = 'dark';
+          } else {
+            root.classList.remove('dark');
+            root.style.colorScheme = 'light';
+          }
+        } catch (e) {
+          document.documentElement.setAttribute('data-theme', 'light');
+        }
+      })();
+    </script>
+  </head>
+  <body>
+    <div id="root"></div>
+    <script type="module" src="/src/main.tsx"></script>
+  </body>
+</html>

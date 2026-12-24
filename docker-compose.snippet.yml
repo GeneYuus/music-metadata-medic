@@ -1,0 +1,31 @@
+# Snippet for D:/Jellyserve/docker-compose.yml (Pass 1 — Strictly Read-Only)
+# All Windows bind mounts use forward slashes to prevent Tugtainer parsing errors.
+
+services:
+  music-curator:
+    build:
+      context: ./music-curator/src
+      dockerfile: Dockerfile
+    container_name: music-curator
+    restart: unless-stopped
+    ports:
+      - "3090:3090"
+    environment:
+      TZ: America/New_York
+      MUSIC_CURATOR_DB_PATH: /data/music_curator.db
+      MUSIC_CURATOR_ROOTS: jellyfin=/music/jellyfin,control4=/music/control4
+    volumes:
+      - music_curator_data:/data
+      - D:/Jellymedia/Music:/music/jellyfin:ro
+      - D:/Control4/Music-FLAC:/music/control4:ro
+    labels:
+      dev.quenary.tugtainer.protected: "true"
+    healthcheck:
+      test: ["CMD-SHELL", "curl -fsS http://127.0.0.1:3090/api/health || exit 1"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 15s
+
+volumes:
+  music_curator_data:

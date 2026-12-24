@@ -1,0 +1,6 @@
+{
+  "name": "music-curator",
+  "description": "Read-only music library auditor and Are.na-inspired archival dashboard for Jellyfin and Control4 libraries.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

@@ -1,0 +1,220 @@
+@import "tailwindcss";
+@plugin "@tailwindcss/typography";
+@custom-variant dark (&:where(.dark, .dark *));
+
+@font-face {
+  font-family: "Areal";
+  src: url("@aredotna/tokens/fonts/areal.woff2") format("woff2");
+  font-weight: 100 900;
+  font-style: normal;
+  font-display: swap;
+}
+
+:root {
+  --font-areal: "Areal", Arial, Helvetica, sans-serif;
+  --font-mono-stack: SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", "Courier New", monospace;
+
+  /* Light palette — mapped from @aredotna/tokens COLORS.light (WCAG AA verified) */
+  --mc-bg: #ffffff;
+  --mc-surface: #f7f7f7;
+  --mc-surface-elevated: #ededed;
+  --mc-border: #dedede;
+  --mc-border-strong: #999999;
+  --mc-fg: #000000;
+  --mc-fg-secondary: #333333;
+  --mc-fg-muted: #595959;
+  --mc-accent: #000000;
+  --mc-accent-fg: #ffffff;
+  --mc-focus: #3d46c2;
+  --mc-danger: #a62f2f;
+  --mc-danger-surface: #faf4f3;
+  --mc-danger-border: #dfbebe;
+  --mc-warning: #9e3a00;
+  --mc-warning-surface: #fcf7f2;
+  --mc-warning-border: #e3c8b4;
+  --mc-success: #1d6e1a;
+  --mc-success-surface: #f4f8f3;
+  --mc-success-border: #b4d6b3;
+  --mc-specular-tint: rgba(0, 0, 0, 0.035);
+  --mc-surface-frosted: rgba(255, 255, 255, 0.92);
+}
+
+:root[data-theme="dark"] {
+  /* Dark palette — mapped from @aredotna/tokens COLORS.dark */
+  --mc-bg: #000000;
+  --mc-surface: #141414;
+  --mc-surface-elevated: #222222;
+  --mc-border: #2e2e2e;
+  --mc-border-strong: #4f4f4f;
+  --mc-fg: #ffffff;
+  --mc-fg-secondary: #e5e5e5;
+  --mc-fg-muted: #b2b2b2;
+  --mc-accent: #ffffff;
+  --mc-accent-fg: #000000;
+  --mc-focus: #6e7df2;
+  --mc-danger: #f07d79;
+  --mc-danger-surface: #1a0808;
+  --mc-danger-border: #4a2424;
+  --mc-warning: #ff9457;
+  --mc-warning-surface: #1c120a;
+  --mc-warning-border: #4d331f;
+  --mc-success: #98dc89;
+  --mc-success-surface: #121d12;
+  --mc-success-border: #2a4c29;
+  --mc-specular-tint: rgba(255, 255, 255, 0.05);
+  --mc-surface-frosted: rgba(0, 0, 0, 0.9);
+}
+
+:root[data-theme="dawn"] {
+  /* Dawn palette — mapped from @aredotna/tokens COLORS.dawn */
+  --mc-bg: #f5f1f0;
+  --mc-surface: #eae6e5;
+  --mc-surface-elevated: #e0dbda;
+  --mc-border: #cac5c4;
+  --mc-border-strong: #9c9594;
+  --mc-fg: #342c2a;
+  --mc-fg-secondary: #4a4240;
+  --mc-fg-muted: #635b59;
+  --mc-accent: #342c2a;
+  --mc-accent-fg: #f5f1f0;
+  --mc-focus: #4d51a6;
+  --mc-danger: #99306a;
+  --mc-danger-surface: #f3eaec;
+  --mc-danger-border: #dfc0d0;
+  --mc-warning: #a33e05;
+  --mc-warning-surface: #f2ebe6;
+  --mc-warning-border: #d9bfb0;
+  --mc-success: #1d6b1a;
+  --mc-success-surface: #eaebe6;
+  --mc-success-border: #b8ceb4;
+  --mc-specular-tint: rgba(52, 44, 42, 0.04);
+  --mc-surface-frosted: rgba(245, 241, 240, 0.92);
+}
+
+:root[data-theme="dusk"] {
+  /* Dusk palette — mapped from @aredotna/tokens COLORS.dusk */
+  --mc-bg: #16171e;
+  --mc-surface: #211f29;
+  --mc-surface-elevated: #2e2934;
+  --mc-border: #453e4c;
+  --mc-border-strong: #685d73;
+  --mc-fg: #e7dbf0;
+  --mc-fg-secondary: #d5cade;
+  --mc-fg-muted: #b3a4bf;
+  --mc-accent: #e7dbf0;
+  --mc-accent-fg: #16171e;
+  --mc-focus: #7c89f5;
+  --mc-danger: #e291c2;
+  --mc-danger-surface: #261c28;
+  --mc-danger-border: #52384f;
+  --mc-warning: #ff9457;
+  --mc-warning-surface: #261e1d;
+  --mc-warning-border: #543a31;
+  --mc-success: #98dc89;
+  --mc-success-surface: #17231a;
+  --mc-success-border: #2e5032;
+  --mc-specular-tint: rgba(231, 219, 240, 0.055);
+  --mc-surface-frosted: rgba(22, 23, 30, 0.92);
+}
+
+@theme inline {
+  --font-sans: var(--font-areal);
+  --font-mono: var(--font-mono-stack);
+
+  --color-background: var(--mc-bg);
+  --color-surface: var(--mc-surface);
+  --color-surface-elevated: var(--mc-surface-elevated);
+  --color-border: var(--mc-border);
+  --color-border-strong: var(--mc-border-strong);
+  --color-foreground: var(--mc-fg);
+  --color-foreground-secondary: var(--mc-fg-secondary);
+  --color-muted-foreground: var(--mc-fg-muted);
+  --color-accent: var(--mc-accent);
+  --color-accent-foreground: var(--mc-accent-fg);
+  --color-focus: var(--mc-focus);
+  --color-danger: var(--mc-danger);
+  --color-danger-surface: var(--mc-danger-surface);
+  --color-danger-border: var(--mc-danger-border);
+  --color-warning: var(--mc-warning);
+  --color-warning-surface: var(--mc-warning-surface);
+  --color-warning-border: var(--mc-warning-border);
+  --color-success: var(--mc-success);
+  --color-success-surface: var(--mc-success-surface);
+  --color-success-border: var(--mc-success-border);
+}
+
+@layer base {
+  html {
+    background-color: var(--mc-bg);
+    color: var(--mc-fg);
+    font-family: var(--font-areal);
+    font-feature-settings: "cv01" 1;
+    text-rendering: optimizeLegibility;
+  }
+
+  /* Optical compensation for dark surfaces */
+  html[data-theme="dark"] body,
+  html[data-theme="dusk"] body {
+    letter-spacing: 0.01em;
+    -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
+  }
+
+  body {
+    margin: 0;
+    min-height: 100vh;
+    background-color: var(--mc-bg);
+    color: var(--mc-fg);
+    line-height: 1.5;
+  }
+
+  h1,
+  h2,
+  h3 {
+    text-wrap: balance;
+  }
+
+  :focus-visible {
+    outline: 2px solid var(--mc-focus);
+    outline-offset: 2px;
+  }
+}
+
+/* Opt-in fine-pointer specular sheen (respects reduced transparency & reduced motion) */
+.archival-specular {
+  position: relative;
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .archival-specular[data-specular="active"]::after {
+    content: "";
+    position: absolute;
+    inset: 0;
+    pointer-events: none;
+    background: radial-gradient(
+      280px circle at var(--specular-x, 50%) var(--specular-y, 50%),
+      var(--mc-specular-tint),
+      transparent 70%
+    );
+    opacity: 1;
+    transition: opacity 180ms cubic-bezier(0.22, 1, 0.36, 1);
+  }
+}
+
+@media (prefers-reduced-transparency: reduce), (prefers-reduced-motion: reduce) {
+  .archival-specular::after {
+    display: none !important;
+  }
+}
+
+.archival-frosted {
+  background-color: var(--mc-surface-frosted);
+  backdrop-filter: blur(12px);
+}
+
+@media (prefers-reduced-transparency: reduce) {
+  .archival-frosted {
+    background-color: var(--mc-bg);
+    backdrop-filter: none;
+  }
+}
