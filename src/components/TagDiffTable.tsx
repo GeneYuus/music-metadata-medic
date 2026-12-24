@@ -64,7 +64,7 @@ function collectTagDiffs(item: ProposalItemRecord): FieldDiffRow[] {
 export function TagDiffTable({items}: TagDiffTableProps) {
   if (items.length === 0) {
     return (
-      <div className="py-4 text-[13px] text-muted-foreground">
+      <div className="py-3 text-[13px] text-muted-foreground">
         No per-track tag changes queued for this proposal.
       </div>
     );
@@ -74,18 +74,18 @@ export function TagDiffTable({items}: TagDiffTableProps) {
     <div className="overflow-x-auto">
       <table className="w-full border-collapse text-left text-[12px]">
         <thead>
-          <tr className="border-b border-border text-muted-foreground">
+          <tr className="border-b border-border-side text-muted-foreground">
             <th className="py-2 pr-3 font-medium whitespace-nowrap">#</th>
             <th className="py-2 pr-4 font-medium whitespace-nowrap">Track</th>
             <th className="py-2 pr-4 font-medium whitespace-nowrap">
-              Tag Changes (Before / After)
+              Tag Changes (− / +)
             </th>
             <th className="py-2 font-medium whitespace-nowrap">
               Proposed Target Path
             </th>
           </tr>
         </thead>
-        <tbody className="divide-y divide-border/80">
+        <tbody className="divide-y divide-border-side">
           {items.map((item) => {
             const diffs = collectTagDiffs(item);
             const pathChanged = item.current_path !== item.proposed_path;
@@ -98,17 +98,17 @@ export function TagDiffTable({items}: TagDiffTableProps) {
             return (
               <tr
                 key={item.id}
-                className="align-top transition-colors hover:bg-surface/70"
+                className="align-top transition-colors hover:bg-surface/65"
               >
-                <td className="py-3 pr-3 font-mono tabular-nums text-muted-foreground whitespace-nowrap">
+                <td className="py-2.5 pr-3 font-mono text-[12px] tabular-nums text-muted-foreground whitespace-nowrap">
                   {formatTrackIndex(
                     item.proposed_disc_no ?? item.current_disc_no,
                     item.proposed_track_no ?? item.current_track_no,
                   )}
                 </td>
 
-                <td className="py-3 pr-4 min-w-[160px] space-y-1">
-                  <div className="font-medium text-foreground">
+                <td className="py-2.5 pr-4 min-w-[160px] space-y-0.5">
+                  <div className="font-medium text-foreground leading-snug">
                     {item.current_title || '(Untitled Track)'}
                   </div>
                   <div className="text-[11px] text-muted-foreground">
@@ -125,42 +125,36 @@ export function TagDiffTable({items}: TagDiffTableProps) {
                   </div>
                 </td>
 
-                <td className="py-3 pr-4 min-w-[260px]">
+                <td className="py-2.5 pr-4 min-w-[260px]">
                   {diffs.length === 0 ? (
                     <span className="text-muted-foreground">
                       Path consolidation only
                     </span>
                   ) : (
-                    <div className="space-y-2">
+                    <div className="space-y-1.5">
                       {diffs.map((d) => (
                         <div key={d.label} className="space-y-0.5">
                           <div className="text-[11px] font-medium text-muted-foreground">
                             {d.label}
                           </div>
                           <div className="flex flex-col gap-0.5 font-mono text-[11px] tabular-nums">
-                            <div className="inline-flex items-baseline gap-1.5 bg-danger-surface px-1.5 py-0.5 text-danger border border-danger-border">
+                            <div className="inline-flex items-baseline gap-1.5 border border-danger-border bg-danger-surface px-1.5 py-0.5 text-danger">
                               <span
-                                aria-label="Before"
-                                className="select-none font-semibold"
+                                aria-label="Removed"
+                                className="select-none font-semibold shrink-0"
                               >
                                 −
-                              </span>
-                              <span className="text-[10px] text-muted-foreground">
-                                Before:
                               </span>
                               <span className="line-through break-all">
                                 {d.before}
                               </span>
                             </div>
-                            <div className="inline-flex items-baseline gap-1.5 bg-success-surface px-1.5 py-0.5 text-success border border-success-border">
+                            <div className="inline-flex items-baseline gap-1.5 border border-success-border bg-success-surface px-1.5 py-0.5 text-success">
                               <span
-                                aria-label="After"
-                                className="select-none font-semibold"
+                                aria-label="Added"
+                                className="select-none font-semibold shrink-0"
                               >
                                 +
-                              </span>
-                              <span className="text-[10px] text-muted-foreground">
-                                After:
                               </span>
                               <span className="font-medium break-all">
                                 {d.after}
@@ -173,19 +167,25 @@ export function TagDiffTable({items}: TagDiffTableProps) {
                   )}
                 </td>
 
-                <td className="py-3 min-w-[260px] font-mono text-[11px] tabular-nums space-y-1">
+                <td className="py-2.5 min-w-[260px] font-mono text-[11px] tabular-nums space-y-1">
                   {pathChanged ? (
                     <>
                       <div className="flex items-baseline gap-1.5 text-danger break-all">
-                        <span aria-hidden="true" className="select-none shrink-0">
+                        <span
+                          aria-label="Current path"
+                          className="select-none font-semibold shrink-0"
+                        >
                           −
                         </span>
-                        <span className="line-through opacity-90">
+                        <span className="line-through">
                           {item.current_path}
                         </span>
                       </div>
                       <div className="flex items-baseline gap-1.5 text-success break-all font-medium">
-                        <span aria-hidden="true" className="select-none shrink-0">
+                        <span
+                          aria-label="Target path"
+                          className="select-none font-semibold shrink-0"
+                        >
                           +
                         </span>
                         <span>{item.proposed_path}</span>

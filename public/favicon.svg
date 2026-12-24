@@ -1,0 +1,31 @@
+<svg
+  xmlns="http://www.w3.org/2000/svg"
+  viewBox="0 0 36 36"
+  width="36"
+  height="36"
+  fill="none"
+>
+  <style>
+    .mmm-mark {
+      color: #000000;
+    }
+    @media (prefers-color-scheme: dark) {
+      .mmm-mark {
+        color: #ffffff;
+      }
+    }
+  </style>
+  <g
+    class="mmm-mark"
+    stroke="currentColor"
+    stroke-width="2.5"
+    stroke-linecap="butt"
+    stroke-linejoin="miter"
+    stroke-miterlimit="4"
+  >
+    <path d="M3 10V26M13 10V26M23 10V26M33 10V26" />
+    <path d="M3 11.2L8 21.8L13 11.2" />
+    <path d="M13 11.2L18 21.8L23 11.2" />
+    <path d="M23 11.2L28 21.8L33 11.2" />
+  </g>
+</svg>

@@ -133,12 +133,12 @@ export function Aliases() {
   }
 
   return (
-    <section aria-label="Canonical artist aliases ledger" className="space-y-6">
+    <section aria-label="Canonical artist aliases ledger" className="space-y-5">
       {/* Header & 12-column Inline Creation Form */}
-      <div className="border border-border bg-surface p-6 space-y-6">
+      <div className="archival-card bg-surface px-4 py-4 sm:px-5 sm:py-5 space-y-5">
         <div className="grid grid-cols-1 gap-4 lg:grid-cols-12 lg:items-end">
-          <div className="lg:col-span-8 space-y-1.5">
-            <h1 className="text-[20px] font-medium tracking-tight text-foreground">
+          <div className="lg:col-span-8 space-y-1">
+            <h1 className="text-[20px] font-medium tracking-[-0.02em] text-foreground">
               Canonical Artist Aliases
             </h1>
             <p className="max-w-2xl text-[13px] text-muted-foreground">
@@ -149,7 +149,7 @@ export function Aliases() {
           </div>
           <div className="lg:col-span-4 flex items-center gap-6 lg:justify-end">
             <div>
-              <div className="text-[11px] text-muted-foreground">
+              <div className="text-[12px] text-muted-foreground">
                 Canonical Artists
               </div>
               <div className="font-mono text-[18px] font-medium tabular-nums text-foreground">
@@ -157,7 +157,7 @@ export function Aliases() {
               </div>
             </div>
             <div>
-              <div className="text-[11px] text-muted-foreground">
+              <div className="text-[12px] text-muted-foreground">
                 Mapped Variants
               </div>
               <div className="font-mono text-[18px] font-medium tabular-nums text-foreground">
@@ -169,7 +169,7 @@ export function Aliases() {
 
         <form
           onSubmit={(e) => void handleCreate(e)}
-          className="grid grid-cols-1 gap-4 border-t border-border pt-5 md:grid-cols-12 md:items-end"
+          className="grid grid-cols-1 gap-3.5 border-t border-border-side pt-4 md:grid-cols-12 md:items-end"
         >
           <label className="md:col-span-5 block space-y-1">
             <span className="text-[12px] font-medium text-muted-foreground">
@@ -262,11 +262,11 @@ export function Aliases() {
       {loading ? (
         <div className="space-y-2" aria-busy="true">
           {Array.from({length: 4}).map((_, idx) => (
-            <div key={idx} className="h-[68px] border border-border bg-surface" />
+            <div key={idx} className="archival-card h-[64px] bg-surface" />
           ))}
         </div>
       ) : rows.length === 0 ? (
-        <div className="border border-border bg-surface px-6 py-12 text-center space-y-2">
+        <div className="archival-card bg-surface px-6 py-10 text-center space-y-2">
           <p className="text-[15px] font-medium text-foreground">
             {debouncedQuery
               ? 'No alias rules match your search'
@@ -284,10 +284,10 @@ export function Aliases() {
           variants={fadeVariants}
           initial="initial"
           animate="animate"
-          className="border border-border bg-background divide-y divide-border"
+          className="archival-card bg-background divide-y divide-border-side"
         >
           {/* Column Header */}
-          <div className="hidden md:grid md:grid-cols-12 gap-4 bg-surface px-6 py-2.5 text-[11px] font-medium text-muted-foreground">
+          <div className="hidden md:grid md:grid-cols-12 gap-4 bg-surface px-5 py-2.5 text-[12px] font-medium text-muted-foreground">
             <div className="col-span-4">Canonical Artist</div>
             <div className="col-span-6">Mapped Raw Variants</div>
             <div className="col-span-2 text-right">Variants</div>
@@ -296,7 +296,7 @@ export function Aliases() {
           {rows.map((group) => (
             <div
               key={group.canonical_artist_id}
-              className="grid grid-cols-1 gap-4 px-6 py-5 md:grid-cols-12 md:items-start"
+              className="grid grid-cols-1 gap-4 px-5 py-4 md:grid-cols-12 md:items-start"
             >
               <div className="md:col-span-4 space-y-1">
                 <div className="text-[15px] font-medium text-foreground">

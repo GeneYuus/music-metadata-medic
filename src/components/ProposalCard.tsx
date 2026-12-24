@@ -1,15 +1,13 @@
 import {cva} from 'class-variance-authority';
 import {Check, ChevronDown, ChevronRight, Pencil, RotateCcw, X} from 'lucide-react';
-import {AnimatePresence, motion} from 'motion/react';
 import {useEffect, useRef, useState} from 'react';
 import type {ProposalPatchPayload, ProposalRecord} from '../lib/api';
-import {disclosureFadeVariants} from '../lib/motion';
 import {createSpecularHandlers} from '../lib/specular-fx';
 import {cn} from '../lib/utils';
 import {TagDiffTable} from './TagDiffTable';
 
 const actionButtonVariants = cva(
-  'inline-flex items-center gap-1.5 border px-3 py-1.5 text-[12px] font-medium transition-colors whitespace-nowrap shrink-0 cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed',
+  'archival-tab-transition inline-flex items-center gap-1.5 border px-3 py-1.5 text-[12px] font-medium whitespace-nowrap shrink-0 cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed',
   {
     variants: {
       intent: {
@@ -54,6 +52,7 @@ const STATUS_LABELS: Record<ProposalRecord['status'], string> = {
 
 interface ProposalCardProps {
   proposal: ProposalRecord;
+  staggerIndex?: number;
   focused: boolean;
   expanded: boolean;
   editing: boolean;
@@ -69,6 +68,7 @@ interface ProposalCardProps {
 
 export function ProposalCard({
   proposal,
+  staggerIndex,
   focused,
   expanded,
   editing,
@@ -82,6 +82,7 @@ export function ProposalCard({
   onSaveEdit,
 }: ProposalCardProps) {
   const cardRef = useRef<HTMLElement | null>(null);
+  const artistInputRef = useRef<HTMLInputElement | null>(null);
   const specular = createSpecularHandlers<HTMLDivElement>();
 
   const [editArtist, setEditArtist] = useState(proposal.target_album_artist ?? '');
@@ -107,6 +108,12 @@ export function ProposalCard({
       cardRef.current.scrollIntoView({block: 'nearest', behavior: 'auto'});
     }
   }, [focused]);
+
+  useEffect(() => {
+    if (editing) {
+      artistInputRef.current?.focus();
+    }
+  }, [editing]);
 
   async function handleSubmitEdit(e: React.FormEvent) {
     e.preventDefault();
@@ -150,6 +157,11 @@ export function ProposalCard({
       ? 'Artist Normalization'
       : 'Album Consolidation';
 
+  const staggerSlot =
+    staggerIndex !== undefined && staggerIndex >= 0 && staggerIndex < 8
+      ? String(staggerIndex)
+      : undefined;
+
   return (
     <article
       ref={cardRef}
@@ -158,28 +170,29 @@ export function ProposalCard({
       onClick={onFocus}
       aria-label={`Proposal: ${proposal.summary}`}
       data-focused={focused ? 'true' : 'false'}
+      data-stagger-slot={staggerSlot}
       className={cn(
-        'border bg-surface transition-colors outline-none',
+        'archival-list-item archival-card archival-tab-transition bg-surface',
         focused
           ? 'border-focus ring-1 ring-focus'
           : expanded || editing
             ? 'border-border-strong'
-            : 'border-border',
+            : undefined,
       )}
     >
-      {/* Layer 1: Single decision summary, quiet hairline provenance chips, immediate triage actions */}
+      {/* Layer 1: Tight archival decision summary, hairline provenance chips, immediate triage actions */}
       <div
         {...specular}
-        className="archival-specular p-6 space-y-4"
+        className="archival-specular px-4 py-3.5 sm:px-5 sm:py-4 space-y-3"
       >
-        <div className="flex flex-col gap-4 lg:flex-row lg:items-start lg:justify-between">
-          <div className="min-w-0 flex-1 space-y-2.5">
-            <h3 className="text-[16px] font-medium leading-snug text-foreground">
+        <div className="flex flex-col gap-3 lg:flex-row lg:items-start lg:justify-between">
+          <div className="min-w-0 flex-1 space-y-1.5">
+            <h3 className="text-[15px] font-medium leading-snug tracking-[-0.015em] text-foreground">
               {proposal.summary}
             </h3>
 
             {/* Unboxed typographic metadata line */}
-            <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-[12px] text-muted-foreground">
+            <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[12px] text-muted-foreground">
               <span className="text-foreground-secondary">{kindLabel}</span>
               <span aria-hidden="true">·</span>
               <span className="font-mono tabular-nums">
@@ -216,35 +229,38 @@ export function ProposalCard({
             </div>
 
             {/* Quiet monochrome hairline provenance chips */}
-            <div className="flex flex-wrap items-center gap-1.5 pt-0.5">
-              {proposal.provenance_chips.map((chip) => (
-                <span
-                  key={chip}
-                  className={provenanceChipVariants({
-                    tone:
-                      chip.toLowerCase().includes('compilation')
+            {(proposal.provenance_chips.length > 0 ||
+              (proposal.batch_eligible && proposal.status === 'pending')) && (
+              <div className="flex flex-wrap items-center gap-1.5 pt-0.5">
+                {proposal.provenance_chips.map((chip) => (
+                  <span
+                    key={chip}
+                    className={provenanceChipVariants({
+                      tone: chip.toLowerCase().includes('compilation')
                         ? 'warning'
                         : 'default',
-                  })}
-                >
-                  {chip}
-                </span>
-              ))}
-              {proposal.batch_eligible && proposal.status === 'pending' && (
-                <span className={provenanceChipVariants({tone: 'batchSafe'})}>
-                  Batch-safe ≥ 95%
-                </span>
-              )}
-            </div>
+                    })}
+                  >
+                    {chip}
+                  </span>
+                ))}
+                {proposal.batch_eligible && proposal.status === 'pending' && (
+                  <span className={provenanceChipVariants({tone: 'batchSafe'})}>
+                    Batch-safe ≥ 95%
+                  </span>
+                )}
+              </div>
+            )}
           </div>
 
           {/* Primary triage controls */}
-          <div className="flex flex-wrap items-center gap-2 shrink-0">
+          <div className="flex flex-wrap items-center gap-1.5 shrink-0">
             {proposal.status === 'pending' ? (
               <>
                 <button
                   type="button"
                   disabled={busy}
+                  aria-label={`Approve proposal: ${proposal.summary}`}
                   onClick={(e) => {
                     e.stopPropagation();
                     onApprove();
@@ -257,6 +273,11 @@ export function ProposalCard({
                 <button
                   type="button"
                   disabled={busy}
+                  aria-label={
+                    editing
+                      ? `Close inline editor for proposal: ${proposal.summary}`
+                      : `Edit proposal: ${proposal.summary}`
+                  }
                   onClick={(e) => {
                     e.stopPropagation();
                     onToggleEdit(!editing);
@@ -270,6 +291,7 @@ export function ProposalCard({
                 <button
                   type="button"
                   disabled={busy}
+                  aria-label={`Skip proposal: ${proposal.summary}`}
                   onClick={(e) => {
                     e.stopPropagation();
                     onSkip();
@@ -285,6 +307,11 @@ export function ProposalCard({
                 <button
                   type="button"
                   disabled={busy}
+                  aria-label={
+                    editing
+                      ? `Close inline editor for proposal: ${proposal.summary}`
+                      : `Edit proposal: ${proposal.summary}`
+                  }
                   onClick={(e) => {
                     e.stopPropagation();
                     onToggleEdit(!editing);
@@ -298,6 +325,7 @@ export function ProposalCard({
                 <button
                   type="button"
                   disabled={busy}
+                  aria-label={`Reset proposal to pending: ${proposal.summary}`}
                   onClick={(e) => {
                     e.stopPropagation();
                     onRestorePending();
@@ -312,6 +340,11 @@ export function ProposalCard({
 
             <button
               type="button"
+              aria-label={
+                expanded
+                  ? `Hide track diff for proposal: ${proposal.summary}`
+                  : `Inspect track diff for proposal: ${proposal.summary}`
+              }
               onClick={(e) => {
                 e.stopPropagation();
                 onToggleExpand();
@@ -329,15 +362,14 @@ export function ProposalCard({
           </div>
         </div>
 
-        {/* Inline In-Place Editor (Zero 3rd-Layer Modals) */}
-        <AnimatePresence initial={false}>
-          {editing && (
-            <motion.form
-              key="inline-editor"
-              variants={disclosureFadeVariants}
-              initial="initial"
-              animate="animate"
-              exit="exit"
+        {/* Inline In-Place Editor (Smooth Layer 1 -> Layer 2 Height Reveal) */}
+        <div
+          className="archival-disclosure"
+          data-open={editing ? 'true' : 'false'}
+          aria-hidden={!editing}
+        >
+          <div className="archival-disclosure-inner">
+            <form
               onSubmit={(e) => void handleSubmitEdit(e)}
               onClick={(e) => e.stopPropagation()}
               className="border-t border-border pt-4 space-y-4"
@@ -348,6 +380,7 @@ export function ProposalCard({
                     Target Album Artist
                   </span>
                   <input
+                    ref={artistInputRef}
                     type="text"
                     value={editArtist}
                     onChange={(e) => setEditArtist(e.target.value)}
@@ -416,6 +449,7 @@ export function ProposalCard({
                   <button
                     type="button"
                     disabled={busy}
+                    aria-label={`Cancel editing proposal: ${proposal.summary}`}
                     onClick={() => onToggleEdit(false)}
                     className={actionButtonVariants({intent: 'skip'})}
                   >
@@ -424,44 +458,44 @@ export function ProposalCard({
                   <button
                     type="submit"
                     disabled={busy}
+                    aria-label={`Save and approve edits for proposal: ${proposal.summary}`}
                     className={actionButtonVariants({intent: 'approve'})}
                   >
                     Save & Approve Edit
                   </button>
                 </div>
               </div>
-            </motion.form>
-          )}
-        </AnimatePresence>
+            </form>
+          </div>
+        </div>
       </div>
 
       {/* Layer 2: In-Place Track Diff Table & Proposed Target Path */}
-      <AnimatePresence initial={false}>
-        {expanded && (
-          <motion.div
-            key="layer-2-diff"
-            variants={disclosureFadeVariants}
-            initial="initial"
-            animate="animate"
-            exit="exit"
+      <div
+        className="archival-disclosure"
+        data-open={expanded ? 'true' : 'false'}
+        aria-hidden={!expanded}
+      >
+        <div className="archival-disclosure-inner">
+          <div
             onClick={(e) => e.stopPropagation()}
-            className="border-t border-border bg-background px-6 py-5 space-y-4"
+            className="border-t border-border-side bg-background px-4 py-3.5 sm:px-5 sm:py-4 space-y-3"
           >
             {proposal.source_variants.length > 0 && (
-              <div className="flex flex-wrap items-baseline gap-x-3 gap-y-1 text-[12px] border-b border-border pb-3">
+              <div className="flex flex-wrap items-baseline gap-x-3 gap-y-1 text-[12px] border-b border-border-side pb-2.5">
                 <span className="font-medium text-muted-foreground">
                   Observed Variants
                 </span>
-                <span className="font-mono text-foreground-secondary">
+                <span className="font-mono tabular-nums text-foreground-secondary">
                   {proposal.source_variants.join(' · ')}
                 </span>
               </div>
             )}
 
             <TagDiffTable items={proposal.items} />
-          </motion.div>
-        )}
-      </AnimatePresence>
+          </div>
+        </div>
+      </div>
     </article>
   );
 }

@@ -1,5 +1,5 @@
 import {Check, RefreshCw} from 'lucide-react';
-import {AnimatePresence, motion} from 'motion/react';
+import {motion} from 'motion/react';
 import {useCallback, useEffect, useState} from 'react';
 import {
   fetchSyncStatus,
@@ -90,20 +90,21 @@ export function SyncStatusBar({syncVersion}: SyncStatusBarProps) {
   return (
     <aside
       aria-label="Downstream media server sync"
-      className="sticky bottom-0 z-20 border-t border-border archival-frosted"
+      className="sticky bottom-0 z-20 border-t border-border-side bg-background"
     >
       <div
         {...specular}
-        className="archival-specular mx-auto flex max-w-[1360px] flex-wrap items-center justify-between gap-x-6 gap-y-2 px-6 py-2.5 sm:px-8"
+        className="archival-specular archival-rail flex flex-wrap items-center justify-between gap-x-6 gap-y-2 py-2.5"
       >
         {/* Left: Jellyfin manual refresh action + stationary status feedback */}
         <div className="flex flex-wrap items-center gap-x-4 gap-y-1.5 min-w-0">
           <button
             type="button"
+            aria-label="Trigger Jellyfin library scan"
             onClick={() => void handleTriggerJellyfin()}
             disabled={syncing}
             className={cn(
-              'inline-flex items-center gap-2 border px-3.5 py-1.5 text-[12px] font-medium transition-colors whitespace-nowrap shrink-0 cursor-pointer',
+              'archival-tab-transition inline-flex items-center gap-2 border px-3.5 py-1.5 text-[12px] font-medium whitespace-nowrap shrink-0 cursor-pointer',
               status?.jellyfin_configured
                 ? 'border-accent bg-accent text-accent-foreground hover:opacity-90 disabled:opacity-60'
                 : 'border-border-strong bg-background text-foreground hover:border-foreground disabled:opacity-60',
@@ -117,48 +118,44 @@ export function SyncStatusBar({syncVersion}: SyncStatusBarProps) {
           </button>
 
           <div className="text-[12px] text-muted-foreground min-w-0">
-            <AnimatePresence mode="wait">
-              {feedback ? (
-                <motion.span
-                  key={feedback.text}
-                  variants={fadeVariants}
-                  initial="initial"
-                  animate="animate"
-                  exit="exit"
-                  role={feedback.tone === 'error' ? 'alert' : 'status'}
-                  className={cn(
-                    'block truncate max-w-[520px]',
-                    feedback.tone === 'success' ? 'text-success' : 'text-danger',
+            {feedback ? (
+              <motion.span
+                key={feedback.text}
+                variants={fadeVariants}
+                initial="initial"
+                animate="animate"
+                role={feedback.tone === 'error' ? 'alert' : 'status'}
+                className={cn(
+                  'block truncate max-w-[520px] tabular-nums',
+                  feedback.tone === 'success' ? 'text-success' : 'text-danger',
+                )}
+              >
+                {feedback.text}
+              </motion.span>
+            ) : (
+              <motion.span
+                key="jellyfin-meta"
+                variants={fadeVariants}
+                initial="initial"
+                animate="animate"
+                className="inline-flex items-center gap-2 truncate"
+              >
+                <span>
+                  {status?.jellyfin_configured
+                    ? `Jellyfin · ${status.jellyfin_url_host}`
+                    : 'Jellyfin · set JELLYFIN_URL & JELLYFIN_API_KEY in .env'}
+                </span>
+                {status?.last_batch_id !== null &&
+                  status?.last_batch_id !== undefined && (
+                    <>
+                      <span aria-hidden="true">·</span>
+                      <span className="font-mono tabular-nums">
+                        Last batch #{status.last_batch_id}
+                      </span>
+                    </>
                   )}
-                >
-                  {feedback.text}
-                </motion.span>
-              ) : (
-                <motion.span
-                  key="jellyfin-meta"
-                  variants={fadeVariants}
-                  initial="initial"
-                  animate="animate"
-                  exit="exit"
-                  className="inline-flex items-center gap-2 truncate"
-                >
-                  <span>
-                    {status?.jellyfin_configured
-                      ? `Jellyfin · ${status.jellyfin_url_host}`
-                      : 'Jellyfin · set JELLYFIN_URL & JELLYFIN_API_KEY in .env'}
-                  </span>
-                  {status?.last_batch_id !== null &&
-                    status?.last_batch_id !== undefined && (
-                      <>
-                        <span aria-hidden="true">·</span>
-                        <span className="font-mono tabular-nums">
-                          Last batch #{status.last_batch_id}
-                        </span>
-                      </>
-                    )}
-                </motion.span>
-              )}
-            </AnimatePresence>
+              </motion.span>
+            )}
           </div>
         </div>
 
@@ -168,8 +165,9 @@ export function SyncStatusBar({syncVersion}: SyncStatusBarProps) {
             type="button"
             role="checkbox"
             aria-checked={control4Checked}
+            aria-label="Control4 Media Manager rescan completed"
             onClick={handleToggleControl4Checklist}
-            className="inline-flex items-center gap-2.5 text-left text-[12px] text-foreground-secondary hover:text-foreground transition-colors cursor-pointer"
+            className="archival-tab-transition inline-flex items-center gap-2.5 text-left text-[12px] text-foreground-secondary hover:text-foreground cursor-pointer"
           >
             <span
               aria-hidden="true"

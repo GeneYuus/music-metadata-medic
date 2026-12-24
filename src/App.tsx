@@ -1,10 +1,5 @@
-import {MotionConfig, motion} from 'motion/react';
 import {useCallback, useEffect, useState} from 'react';
-import {AlbumBlockCard} from './components/AlbumBlockCard';
-import {ArtistChannelCard} from './components/ArtistChannelCard';
-import {EmptyArchiveState} from './components/EmptyArchiveState';
-import {FilterToolbar} from './components/FilterToolbar';
-import {SummaryStrip} from './components/SummaryStrip';
+import {Layout} from './components/Layout';
 import {SyncStatusBar} from './components/SyncStatusBar';
 import {TopBar, type ArchiveView} from './components/TopBar';
 import {useTheme} from './hooks/use-theme';
@@ -22,14 +17,11 @@ import {
   type ProposalCounts,
   type ScanRunStatus,
 } from './lib/api';
-import {fadeVariants} from './lib/motion';
-import {cn} from './lib/utils';
 import {Aliases} from './pages/Aliases';
+import {AuditOverview, type AuditSubView} from './pages/AuditOverview';
 import {ExecuteBatch} from './pages/ExecuteBatch';
 import {History} from './pages/History';
 import {TriageQueue} from './pages/TriageQueue';
-
-type AuditSubView = 'channels' | 'blocks';
 
 export default function App() {
   const {mode, resolvedTheme, setMode} = useTheme();
@@ -212,24 +204,9 @@ export default function App() {
     });
   }, []);
 
-  const hasLibraryData = (summary?.total_tracks ?? 0) > 0;
-  const visibleCount =
-    auditSubView === 'channels' ? artists.length : albums.length;
-  const entityLabel =
-    auditSubView === 'channels'
-      ? visibleCount === 1
-        ? 'channel'
-        : 'channels'
-      : visibleCount === 1
-        ? 'block'
-        : 'blocks';
-
   return (
-    <MotionConfig reducedMotion="user">
-      <div
-        id="top"
-        className="flex min-h-screen flex-col bg-background text-foreground"
-      >
+    <Layout
+      header={
         <TopBar
           activeView={activeView}
           onViewChange={setActiveView}
@@ -242,228 +219,70 @@ export default function App() {
           scanStatus={scanStatus}
           onTriggerScan={() => void handleTriggerScan()}
         />
+      }
+      footer={<SyncStatusBar syncVersion={syncVersion} />}
+    >
+      {errorMessage && (
+        <div
+          role="alert"
+          className="flex flex-wrap items-center justify-between gap-3 border border-danger-border bg-danger-surface px-4 py-2.5 text-[13px] text-danger"
+        >
+          <span>{errorMessage}</span>
+          <button
+            type="button"
+            onClick={() => {
+              setErrorMessage(null);
+              void loadSummaryAndStatus();
+              void loadCollections(activeFilter, debouncedQuery);
+            }}
+            className="border border-danger-border px-3 py-1 text-[12px] font-medium hover:bg-background cursor-pointer"
+          >
+            Retry
+          </button>
+        </div>
+      )}
 
-        <main className="mx-auto w-full max-w-[1360px] flex-1 px-6 py-8 sm:px-8 space-y-8">
-          {errorMessage && (
-            <div
-              role="alert"
-              className="flex flex-wrap items-center justify-between gap-3 border border-danger-border bg-danger-surface px-4 py-3 text-[13px] text-danger"
-            >
-              <span>{errorMessage}</span>
-              <button
-                type="button"
-                onClick={() => {
-                  setErrorMessage(null);
-                  void loadSummaryAndStatus();
-                  void loadCollections(activeFilter, debouncedQuery);
-                }}
-                className="border border-danger-border px-3 py-1 text-[12px] font-medium hover:bg-background cursor-pointer"
-              >
-                Retry
-              </button>
-            </div>
-          )}
-
-          {activeView === 'triage' ? (
-            <TriageQueue
-              summary={summary}
-              onTriggerScan={() => void handleTriggerScan()}
-              onCountsChange={handleProposalCountsChange}
-            />
-          ) : activeView === 'apply' ? (
-            <ExecuteBatch
-              onNavigateTriage={() => setActiveView('triage')}
-              onNavigateHistory={() => setActiveView('history')}
-              onBatchComplete={handleBatchMutation}
-            />
-          ) : activeView === 'history' ? (
-            <History
-              onNavigateApply={() => setActiveView('apply')}
-              onRollbackComplete={handleBatchMutation}
-            />
-          ) : activeView === 'aliases' ? (
-            <Aliases />
-          ) : (
-            <>
-              <SummaryStrip
-                summary={summary}
-                scanStatus={scanStatus}
-                activeFilter={activeFilter}
-                onSelectFilter={(nextFilter) => {
-                  setActiveFilter(nextFilter);
-                  if (
-                    nextFilter === 'split_album' ||
-                    nextFilter === 'missing_album_artist'
-                  ) {
-                    setAuditSubView('blocks');
-                  } else if (nextFilter === 'artist_duplicate') {
-                    setAuditSubView('channels');
-                  }
-                }}
-                loading={loadingInitial}
-              />
-
-              {!loadingInitial && !hasLibraryData ? (
-                <EmptyArchiveState
-                  summary={summary}
-                  scanStatus={scanStatus}
-                  onTriggerScan={() => void handleTriggerScan()}
-                />
-              ) : (
-                <section
-                  aria-label="Audit archive workspace"
-                  className="space-y-6"
-                >
-                  {/* Audit View Switcher: Artist Channels vs Album Blocks */}
-                  <div className="flex flex-wrap items-center justify-between gap-4 border-b border-border pb-4">
-                    <div
-                      role="tablist"
-                      aria-label="Audit archive layout"
-                      className="inline-flex items-center border border-border bg-surface p-0.5"
-                    >
-                      <button
-                        type="button"
-                        role="tab"
-                        aria-selected={auditSubView === 'channels'}
-                        onClick={() => setAuditSubView('channels')}
-                        className={cn(
-                          'px-3.5 py-1.5 text-[12px] font-medium transition-colors whitespace-nowrap cursor-pointer',
-                          auditSubView === 'channels'
-                            ? 'bg-background text-foreground'
-                            : 'text-muted-foreground hover:text-foreground',
-                        )}
-                      >
-                        Artist Channels
-                      </button>
-                      <button
-                        type="button"
-                        role="tab"
-                        aria-selected={auditSubView === 'blocks'}
-                        onClick={() => setAuditSubView('blocks')}
-                        className={cn(
-                          'px-3.5 py-1.5 text-[12px] font-medium transition-colors whitespace-nowrap cursor-pointer',
-                          auditSubView === 'blocks'
-                            ? 'bg-background text-foreground'
-                            : 'text-muted-foreground hover:text-foreground',
-                        )}
-                      >
-                        Album Blocks
-                      </button>
-                    </div>
-
-                    <span className="font-mono text-[12px] tabular-nums text-muted-foreground">
-                      {visibleCount} {entityLabel}
-                    </span>
-                  </div>
-
-                  <FilterToolbar
-                    activeFilter={activeFilter}
-                    onFilterChange={setActiveFilter}
-                    searchQuery={searchQuery}
-                    onSearchChange={setSearchQuery}
-                    summary={summary}
-                    visibleCount={visibleCount}
-                    entityLabel={entityLabel}
-                  />
-
-                  {loadingInitial || loadingList ? (
-                    <div className="space-y-3" aria-busy="true">
-                      {Array.from({length: 4}).map((_, idx) => (
-                        <div
-                          key={idx}
-                          className="h-[88px] border border-border bg-surface"
-                        />
-                      ))}
-                    </div>
-                  ) : auditSubView === 'channels' ? (
-                    artists.length === 0 ? (
-                      <div className="border border-border bg-surface px-6 py-10 text-center space-y-3">
-                        <p className="text-[14px] text-foreground">
-                          No artist channels match the current filter.
-                        </p>
-                        <button
-                          type="button"
-                          onClick={() => {
-                            setActiveFilter('all');
-                            setSearchQuery('');
-                          }}
-                          className="border border-border bg-background px-3.5 py-1.5 text-[12px] text-foreground hover:border-border-strong cursor-pointer"
-                        >
-                          Reset filters
-                        </button>
-                      </div>
-                    ) : (
-                      <motion.div
-                        key={`channels-${activeFilter}-${debouncedQuery}`}
-                        variants={fadeVariants}
-                        initial="initial"
-                        animate="animate"
-                        className="space-y-3"
-                      >
-                        {artists.map((channel) => (
-                          <ArtistChannelCard
-                            key={channel.artist_key}
-                            channel={channel}
-                            expanded={expandedChannels.has(channel.artist_key)}
-                            onToggleChannel={() =>
-                              toggleChannel(channel.artist_key)
-                            }
-                            expandedAlbums={expandedAlbums}
-                            onToggleAlbum={toggleAlbum}
-                          />
-                        ))}
-                      </motion.div>
-                    )
-                  ) : albums.length === 0 ? (
-                    <div className="border border-border bg-surface px-6 py-10 text-center space-y-3">
-                      <p className="text-[14px] text-foreground">
-                        No album blocks match the current filter.
-                      </p>
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setActiveFilter('all');
-                          setSearchQuery('');
-                        }}
-                        className="border border-border bg-background px-3.5 py-1.5 text-[12px] text-foreground hover:border-border-strong cursor-pointer"
-                      >
-                        Reset filters
-                      </button>
-                    </div>
-                  ) : (
-                    <motion.div
-                      key={`blocks-${activeFilter}-${debouncedQuery}`}
-                      variants={fadeVariants}
-                      initial="initial"
-                      animate="animate"
-                      className="grid grid-cols-1 gap-3 lg:grid-cols-2 items-start"
-                    >
-                      {albums.map((block) => (
-                        <div
-                          key={block.album_key}
-                          className={
-                            expandedAlbums.has(block.album_key)
-                              ? 'lg:col-span-2'
-                              : undefined
-                          }
-                        >
-                          <AlbumBlockCard
-                            block={block}
-                            expanded={expandedAlbums.has(block.album_key)}
-                            onToggle={() => toggleAlbum(block.album_key)}
-                          />
-                        </div>
-                      ))}
-                    </motion.div>
-                  )}
-                </section>
-              )}
-            </>
-          )}
-        </main>
-
-        <SyncStatusBar syncVersion={syncVersion} />
-      </div>
-    </MotionConfig>
+      {activeView === 'triage' ? (
+        <TriageQueue
+          summary={summary}
+          onTriggerScan={() => void handleTriggerScan()}
+          onCountsChange={handleProposalCountsChange}
+        />
+      ) : activeView === 'apply' ? (
+        <ExecuteBatch
+          onNavigateTriage={() => setActiveView('triage')}
+          onNavigateHistory={() => setActiveView('history')}
+          onBatchComplete={handleBatchMutation}
+        />
+      ) : activeView === 'history' ? (
+        <History
+          onNavigateApply={() => setActiveView('apply')}
+          onRollbackComplete={handleBatchMutation}
+        />
+      ) : activeView === 'aliases' ? (
+        <Aliases />
+      ) : (
+        <AuditOverview
+          summary={summary}
+          scanStatus={scanStatus}
+          artists={artists}
+          albums={albums}
+          auditSubView={auditSubView}
+          onSubViewChange={setAuditSubView}
+          activeFilter={activeFilter}
+          onFilterChange={setActiveFilter}
+          searchQuery={searchQuery}
+          debouncedQuery={debouncedQuery}
+          onSearchChange={setSearchQuery}
+          loadingInitial={loadingInitial}
+          loadingList={loadingList}
+          expandedChannels={expandedChannels}
+          expandedAlbums={expandedAlbums}
+          onToggleChannel={toggleChannel}
+          onToggleAlbum={toggleAlbum}
+          onTriggerScan={() => void handleTriggerScan()}
+        />
+      )}
+    </Layout>
   );
 }

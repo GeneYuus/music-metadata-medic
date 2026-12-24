@@ -1,6 +1,7 @@
 @import "tailwindcss";
 @plugin "@tailwindcss/typography";
 @custom-variant dark (&:where(.dark, .dark *));
+@import "./styles/motion.css";
 
 @font-face {
   font-family: "Areal";
@@ -14,19 +15,26 @@
   --font-areal: "Areal", Arial, Helvetica, sans-serif;
   --font-mono-stack: SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", "Courier New", monospace;
 
+  /* Unified mathematical layout rail — locks header, filters, cards, and sync bar */
+  --content-max-width: 1360px;
+  --page-gutter: clamp(16px, 3vw, 32px);
+
   /* Light palette — mapped from @aredotna/tokens COLORS.light (WCAG AA verified) */
   --mc-bg: #ffffff;
   --mc-surface: #f7f7f7;
   --mc-surface-elevated: #ededed;
   --mc-border: #dedede;
   --mc-border-strong: #999999;
+  --border-side: #dedede;
+  --border-top-spec: rgba(255, 255, 255, 0.9);
   --mc-fg: #000000;
   --mc-fg-secondary: #333333;
   --mc-fg-muted: #595959;
   --mc-accent: #000000;
   --mc-accent-fg: #ffffff;
-  --mc-focus: #3d46c2;
+  --mc-focus: #000000;
   --mc-danger: #a62f2f;
+  --mc-danger-fg: #ffffff;
   --mc-danger-surface: #faf4f3;
   --mc-danger-border: #dfbebe;
   --mc-warning: #9e3a00;
@@ -36,23 +44,26 @@
   --mc-success-surface: #f4f8f3;
   --mc-success-border: #b4d6b3;
   --mc-specular-tint: rgba(0, 0, 0, 0.035);
-  --mc-surface-frosted: rgba(255, 255, 255, 0.92);
+  --mc-surface-frosted: rgba(255, 255, 255, 0.94);
 }
 
 :root[data-theme="dark"] {
   /* Dark palette — mapped from @aredotna/tokens COLORS.dark */
   --mc-bg: #000000;
   --mc-surface: #141414;
-  --mc-surface-elevated: #222222;
-  --mc-border: #2e2e2e;
+  --mc-surface-elevated: #1f1f1f;
+  --mc-border: #2c2c2c;
   --mc-border-strong: #4f4f4f;
+  --border-side: #2c2c2c;
+  --border-top-spec: rgba(255, 255, 255, 0.085);
   --mc-fg: #ffffff;
   --mc-fg-secondary: #e5e5e5;
   --mc-fg-muted: #b2b2b2;
   --mc-accent: #ffffff;
   --mc-accent-fg: #000000;
-  --mc-focus: #6e7df2;
+  --mc-focus: #ffffff;
   --mc-danger: #f07d79;
+  --mc-danger-fg: #000000;
   --mc-danger-surface: #1a0808;
   --mc-danger-border: #4a2424;
   --mc-warning: #ff9457;
@@ -61,8 +72,8 @@
   --mc-success: #98dc89;
   --mc-success-surface: #121d12;
   --mc-success-border: #2a4c29;
-  --mc-specular-tint: rgba(255, 255, 255, 0.05);
-  --mc-surface-frosted: rgba(0, 0, 0, 0.9);
+  --mc-specular-tint: rgba(255, 255, 255, 0.045);
+  --mc-surface-frosted: rgba(0, 0, 0, 0.92);
 }
 
 :root[data-theme="dawn"] {
@@ -72,13 +83,16 @@
   --mc-surface-elevated: #e0dbda;
   --mc-border: #cac5c4;
   --mc-border-strong: #9c9594;
+  --border-side: #cac5c4;
+  --border-top-spec: rgba(255, 255, 255, 0.65);
   --mc-fg: #342c2a;
   --mc-fg-secondary: #4a4240;
   --mc-fg-muted: #635b59;
   --mc-accent: #342c2a;
   --mc-accent-fg: #f5f1f0;
-  --mc-focus: #4d51a6;
+  --mc-focus: #342c2a;
   --mc-danger: #99306a;
+  --mc-danger-fg: #f5f1f0;
   --mc-danger-surface: #f3eaec;
   --mc-danger-border: #dfc0d0;
   --mc-warning: #a33e05;
@@ -88,7 +102,7 @@
   --mc-success-surface: #eaebe6;
   --mc-success-border: #b8ceb4;
   --mc-specular-tint: rgba(52, 44, 42, 0.04);
-  --mc-surface-frosted: rgba(245, 241, 240, 0.92);
+  --mc-surface-frosted: rgba(245, 241, 240, 0.94);
 }
 
 :root[data-theme="dusk"] {
@@ -98,13 +112,16 @@
   --mc-surface-elevated: #2e2934;
   --mc-border: #453e4c;
   --mc-border-strong: #685d73;
+  --border-side: #453e4c;
+  --border-top-spec: rgba(231, 219, 240, 0.11);
   --mc-fg: #e7dbf0;
   --mc-fg-secondary: #d5cade;
   --mc-fg-muted: #b3a4bf;
   --mc-accent: #e7dbf0;
   --mc-accent-fg: #16171e;
-  --mc-focus: #7c89f5;
+  --mc-focus: #e7dbf0;
   --mc-danger: #e291c2;
+  --mc-danger-fg: #16171e;
   --mc-danger-surface: #261c28;
   --mc-danger-border: #52384f;
   --mc-warning: #ff9457;
@@ -114,7 +131,7 @@
   --mc-success-surface: #17231a;
   --mc-success-border: #2e5032;
   --mc-specular-tint: rgba(231, 219, 240, 0.055);
-  --mc-surface-frosted: rgba(22, 23, 30, 0.92);
+  --mc-surface-frosted: rgba(22, 23, 30, 0.93);
 }
 
 @theme inline {
@@ -125,6 +142,7 @@
   --color-surface: var(--mc-surface);
   --color-surface-elevated: var(--mc-surface-elevated);
   --color-border: var(--mc-border);
+  --color-border-side: var(--border-side);
   --color-border-strong: var(--mc-border-strong);
   --color-foreground: var(--mc-fg);
   --color-foreground-secondary: var(--mc-fg-secondary);
@@ -133,6 +151,7 @@
   --color-accent-foreground: var(--mc-accent-fg);
   --color-focus: var(--mc-focus);
   --color-danger: var(--mc-danger);
+  --color-danger-foreground: var(--mc-danger-fg);
   --color-danger-surface: var(--mc-danger-surface);
   --color-danger-border: var(--mc-danger-border);
   --color-warning: var(--mc-warning);
@@ -149,6 +168,7 @@
     color: var(--mc-fg);
     font-family: var(--font-areal);
     font-feature-settings: "cv01" 1;
+    font-synthesis-weight: none;
     text-rendering: optimizeLegibility;
   }
 
@@ -174,9 +194,46 @@
     text-wrap: balance;
   }
 
+  /* Universal tabular alignment across tables, timestamps, and monospace numeric data */
+  table,
+  th,
+  td,
+  time,
+  code,
+  kbd {
+    font-variant-numeric: tabular-nums;
+  }
+
   :focus-visible {
     outline: 2px solid var(--mc-focus);
     outline-offset: 2px;
+  }
+
+  input:focus-visible,
+  textarea:focus-visible,
+  select:focus-visible {
+    outline: 2px solid var(--mc-focus);
+    outline-offset: 2px;
+  }
+}
+
+@layer components {
+  /* Single mathematical layout rail across sticky chrome, filters, and grids */
+  .archival-rail {
+    width: 100%;
+    max-width: var(--content-max-width);
+    margin-inline: auto;
+    padding-inline: var(--page-gutter);
+  }
+
+  /* Are.na-grade single-elevation hairline card with subtle top-edge specular highlight */
+  .archival-card {
+    border: 1px solid var(--border-side);
+    box-shadow: inset 0 1px 0 var(--border-top-spec);
+  }
+
+  .archival-tabular {
+    font-variant-numeric: tabular-nums;
   }
 }
 

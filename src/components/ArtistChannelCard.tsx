@@ -1,13 +1,12 @@
 import {ChevronDown, ChevronRight} from 'lucide-react';
-import {AnimatePresence, motion} from 'motion/react';
 import type {ArtistChannel, IssueType} from '../lib/api';
-import {disclosureFadeVariants} from '../lib/motion';
 import {createSpecularHandlers} from '../lib/specular-fx';
 import {cn} from '../lib/utils';
 import {AlbumBlockCard} from './AlbumBlockCard';
 
 interface ArtistChannelCardProps {
   channel: ArtistChannel;
+  staggerIndex?: number;
   expanded: boolean;
   onToggleChannel: () => void;
   expandedAlbums: ReadonlySet<string>;
@@ -22,32 +21,43 @@ const CHANNEL_ISSUE_TEXT: Record<IssueType, string> = {
 
 export function ArtistChannelCard({
   channel,
+  staggerIndex,
   expanded,
   onToggleChannel,
   expandedAlbums,
   onToggleAlbum,
 }: ArtistChannelCardProps) {
   const specular = createSpecularHandlers<HTMLButtonElement>();
+  const staggerSlot =
+    staggerIndex !== undefined && staggerIndex >= 0 && staggerIndex < 8
+      ? String(staggerIndex)
+      : undefined;
 
   return (
     <section
       aria-label={`Artist channel ${channel.canonical_display}`}
+      data-stagger-slot={staggerSlot}
       className={cn(
-        'border border-border bg-background transition-colors',
+        'archival-list-item archival-card archival-tab-transition bg-background',
         expanded && 'border-border-strong',
       )}
     >
-      {/* Layer 1: Artist Channel header */}
+      {/* Layer 1: Compact Artist Channel header */}
       <button
         type="button"
         onClick={onToggleChannel}
         aria-expanded={expanded}
+        aria-label={
+          expanded
+            ? `Collapse artist channel ${channel.canonical_display}`
+            : `Inspect artist channel ${channel.canonical_display}`
+        }
         {...specular}
-        className="archival-specular flex w-full items-start justify-between gap-4 p-5 text-left transition-colors hover:bg-surface/70 cursor-pointer"
+        className="archival-specular archival-tab-transition flex w-full items-start justify-between gap-4 px-4 py-3.5 text-left hover:bg-surface/70 cursor-pointer"
       >
-        <div className="min-w-0 flex-1 space-y-2">
-          <div className="flex flex-wrap items-baseline gap-x-3 gap-y-1">
-            <h2 className="text-[17px] font-medium tracking-tight text-foreground">
+        <div className="min-w-0 flex-1 space-y-1.5">
+          <div className="flex flex-wrap items-baseline gap-x-2.5 gap-y-0.5">
+            <h2 className="text-[16px] font-medium tracking-[-0.015em] text-foreground">
               {channel.canonical_display}
             </h2>
             <span className="font-mono text-[12px] tabular-nums text-muted-foreground">
@@ -62,7 +72,7 @@ export function ArtistChannelCard({
           {channel.has_duplicate_variants && (
             <div className="text-[12px] text-foreground-secondary">
               <span className="text-muted-foreground">Observed variants: </span>
-              <span className="font-mono">
+              <span className="font-mono tabular-nums">
                 {channel.raw_variants
                   .slice(0, 4)
                   .map((v) => `${v.name} (${v.track_count})`)
@@ -76,7 +86,7 @@ export function ArtistChannelCard({
 
           {/* Explicit text issue signals */}
           {channel.issue_types.length > 0 && (
-            <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-[12px]">
+            <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-[12px] tabular-nums">
               {channel.issue_types.map((issue) => (
                 <span
                   key={issue}
@@ -103,32 +113,29 @@ export function ArtistChannelCard({
         </div>
 
         <span className="mt-0.5 inline-flex items-center gap-1.5 text-[12px] text-muted-foreground whitespace-nowrap shrink-0">
-          <span>{expanded ? 'Collapse' : 'Open channel'}</span>
+          <span>{expanded ? 'Collapse' : 'Inspect'}</span>
           {expanded ? (
-            <ChevronDown className="h-4 w-4" aria-hidden="true" />
+            <ChevronDown className="h-3.5 w-3.5" aria-hidden="true" />
           ) : (
-            <ChevronRight className="h-4 w-4" aria-hidden="true" />
+            <ChevronRight className="h-3.5 w-3.5" aria-hidden="true" />
           )}
         </span>
       </button>
 
       {/* Layer 2: In-place expansion of raw artist variants + album blocks */}
-      <AnimatePresence initial={false}>
-        {expanded && (
-          <motion.div
-            key="channel-body"
-            variants={disclosureFadeVariants}
-            initial="initial"
-            animate="animate"
-            exit="exit"
-            className="border-t border-border bg-surface px-5 py-5 space-y-5"
-          >
+      <div
+        className="archival-disclosure"
+        data-open={expanded ? 'true' : 'false'}
+        aria-hidden={!expanded}
+      >
+        <div className="archival-disclosure-inner">
+          <div className="border-t border-border-side bg-surface px-4 py-4 space-y-4">
             {channel.raw_variants.length > 0 && (
               <div className="space-y-2">
-                <div className="text-[12px] font-medium text-muted-foreground">
+                <div className="text-[12px] font-medium tabular-nums text-muted-foreground">
                   Indexed Name Variants ({channel.raw_variants.length})
                 </div>
-                <div className="grid grid-cols-1 gap-x-6 gap-y-1.5 border-t border-border pt-2.5 sm:grid-cols-2 lg:grid-cols-3">
+                <div className="grid grid-cols-1 gap-x-6 gap-y-1.5 border-t border-border-side pt-2 sm:grid-cols-2 lg:grid-cols-3">
                   {channel.raw_variants.map((variant) => (
                     <div
                       key={variant.name}
@@ -146,8 +153,8 @@ export function ArtistChannelCard({
               </div>
             )}
 
-            <div className="space-y-2.5">
-              <div className="text-[12px] font-medium text-muted-foreground">
+            <div className="space-y-2">
+              <div className="text-[12px] font-medium tabular-nums text-muted-foreground">
                 Albums in Channel ({channel.albums.length})
               </div>
               {channel.albums.length === 0 ? (
@@ -155,7 +162,7 @@ export function ArtistChannelCard({
                   No album blocks directly anchored to this artist variant.
                 </p>
               ) : (
-                <div className="space-y-2.5">
+                <div className="space-y-2">
                   {channel.albums.map((block) => (
                     <AlbumBlockCard
                       key={block.album_key}
@@ -168,9 +175,9 @@ export function ArtistChannelCard({
                 </div>
               )}
             </div>
-          </motion.div>
-        )}
-      </AnimatePresence>
+          </div>
+        </div>
+      </div>
     </section>
   );
 }

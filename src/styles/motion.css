@@ -1,0 +1,107 @@
+/*
+ * Pass 5: Stationary archival motion & progressive disclosure transitions.
+ * Strictly opacity-only entrances and crisp grid-row height reveals
+ * enclosed in @media (prefers-reduced-motion: no-preference).
+ */
+
+@keyframes archival-fast-fade {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+.archival-disclosure {
+  display: grid;
+  grid-template-rows: 0fr;
+  opacity: 0;
+}
+
+.archival-disclosure[data-open="true"] {
+  grid-template-rows: 1fr;
+  opacity: 1;
+}
+
+.archival-disclosure-inner {
+  overflow: hidden;
+  min-height: 0;
+}
+
+.archival-disclosure[data-open="false"] .archival-disclosure-inner {
+  visibility: hidden;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  /* Fast-fade entrance (~145ms) capped at the first 8 visible list items */
+  .archival-list-item[data-stagger-slot] {
+    animation-name: archival-fast-fade;
+    animation-duration: 145ms;
+    animation-timing-function: cubic-bezier(0.2, 0.8, 0.2, 1);
+    animation-fill-mode: both;
+  }
+
+  .archival-list-item[data-stagger-slot="0"] {
+    animation-delay: 0ms;
+  }
+
+  .archival-list-item[data-stagger-slot="1"] {
+    animation-delay: 18ms;
+  }
+
+  .archival-list-item[data-stagger-slot="2"] {
+    animation-delay: 36ms;
+  }
+
+  .archival-list-item[data-stagger-slot="3"] {
+    animation-delay: 54ms;
+  }
+
+  .archival-list-item[data-stagger-slot="4"] {
+    animation-delay: 72ms;
+  }
+
+  .archival-list-item[data-stagger-slot="5"] {
+    animation-delay: 90ms;
+  }
+
+  .archival-list-item[data-stagger-slot="6"] {
+    animation-delay: 108ms;
+  }
+
+  .archival-list-item[data-stagger-slot="7"] {
+    animation-delay: 126ms;
+  }
+
+  /* Smooth Layer 1 -> Layer 2 expansion without layout jank */
+  .archival-disclosure {
+    transition:
+      grid-template-rows 165ms cubic-bezier(0.2, 0.8, 0.2, 1),
+      opacity 145ms cubic-bezier(0.2, 0.8, 0.2, 1);
+  }
+
+  /* Crisp active-state pill & tab transitions */
+  .archival-tab-transition {
+    transition:
+      background-color 145ms cubic-bezier(0.2, 0.8, 0.2, 1),
+      border-color 145ms cubic-bezier(0.2, 0.8, 0.2, 1),
+      color 145ms cubic-bezier(0.2, 0.8, 0.2, 1),
+      opacity 145ms cubic-bezier(0.2, 0.8, 0.2, 1);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .archival-list-item[data-stagger-slot] {
+    animation: none;
+  }
+
+  .archival-disclosure,
+  .archival-tab-transition {
+    transition: none;
+  }
+
+  .animate-spin {
+    animation: none !important;
+  }
+}

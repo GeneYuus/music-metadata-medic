@@ -233,32 +233,32 @@ export function ExecuteBatch({
       )}
 
       {/* Pre-flight KPI Strip */}
-      <div className="grid grid-cols-2 border border-border bg-surface sm:grid-cols-5 divide-y sm:divide-y-0 sm:divide-x divide-border">
-        <div className="px-5 py-4 space-y-1">
+      <div className="archival-card grid grid-cols-2 bg-surface sm:grid-cols-5 divide-y sm:divide-y-0 sm:divide-x divide-border-side">
+        <div className="px-4 py-3.5 space-y-1">
           <p className="text-[12px] text-muted-foreground">Queued Proposals</p>
           <p className="font-mono text-[22px] font-medium tabular-nums text-foreground">
             {loading ? '—' : preflight?.ready_proposals_count ?? 0}
           </p>
         </div>
-        <div className="px-5 py-4 space-y-1">
+        <div className="px-4 py-3.5 space-y-1">
           <p className="text-[12px] text-muted-foreground">Tag Writes</p>
           <p className="font-mono text-[22px] font-medium tabular-nums text-foreground">
             {loading ? '—' : preflight?.tag_writes_count ?? 0}
           </p>
         </div>
-        <div className="px-5 py-4 space-y-1">
+        <div className="px-4 py-3.5 space-y-1">
           <p className="text-[12px] text-muted-foreground">Canonical Moves</p>
           <p className="font-mono text-[22px] font-medium tabular-nums text-foreground">
             {loading ? '—' : relocateFiles ? preflight?.file_moves_count ?? 0 : 0}
           </p>
         </div>
-        <div className="px-5 py-4 space-y-1">
+        <div className="px-4 py-3.5 space-y-1">
           <p className="text-[12px] text-muted-foreground">Oversized Cover Art</p>
           <p className="font-mono text-[22px] font-medium tabular-nums text-foreground">
             {loading ? '—' : optimizeArtwork ? preflight?.oversized_artwork_count ?? 0 : 0}
           </p>
         </div>
-        <div className="px-5 py-4 space-y-1 col-span-2 sm:col-span-1">
+        <div className="px-4 py-3.5 space-y-1 col-span-2 sm:col-span-1">
           <p className="text-[12px] text-muted-foreground">Control4 Mirrors</p>
           <p className="font-mono text-[22px] font-medium tabular-nums text-foreground">
             {loading ? '—' : mirrorControl4 ? preflight?.control4_mirror_candidates ?? 0 : 0}
@@ -268,7 +268,7 @@ export function ExecuteBatch({
 
       {/* 12-Column Settings & Pre-Flight Sheet */}
       {!loading && readyCount === 0 && !lastBatch ? (
-        <div className="border border-border bg-surface px-6 py-12 text-center space-y-4">
+        <div className="archival-card bg-surface px-6 py-10 text-center space-y-4">
           <div className="space-y-1.5">
             <h2 className="text-[16px] font-medium text-foreground">
               No approved proposals queued for execution
@@ -337,7 +337,7 @@ export function ExecuteBatch({
           <div className="lg:col-span-8 space-y-6">
             <div
               {...specular}
-              className="archival-specular border border-border bg-surface px-6 py-2"
+              className="archival-specular archival-card bg-surface px-5 py-1.5"
             >
               <MonochromeSwitchRow
                 id="toggle-optimize-artwork"
@@ -418,8 +418,8 @@ export function ExecuteBatch({
             )}
 
             {/* Primary Execute Action Row */}
-            <div className="flex flex-wrap items-center justify-between gap-4 border border-border bg-surface px-6 py-4">
-              <div className="text-[13px] text-muted-foreground">
+            <div className="archival-card flex flex-wrap items-center justify-between gap-4 bg-surface px-5 py-3.5">
+              <div className="text-[13px] tabular-nums text-muted-foreground">
                 {executing
                   ? 'Snapshotting tags and executing batch writes…'
                   : readyCount > 0
@@ -459,12 +459,12 @@ export function ExecuteBatch({
             animate="animate"
             exit="exit"
             aria-label="Batch execution progress and log"
-            className="border border-border bg-surface"
+            className="archival-card bg-surface"
           >
-            <div className="px-6 py-4 space-y-3 border-b border-border">
+            <div className="px-5 py-3.5 space-y-3 border-b border-border-side">
               <div className="flex flex-wrap items-center justify-between gap-4">
                 <div className="space-y-0.5">
-                  <h2 className="text-[14px] font-medium text-foreground">
+                  <h2 className="text-[14px] font-medium tabular-nums text-foreground">
                     {executing
                       ? 'Executing Atomic Batch…'
                       : `Batch #${lastBatch?.id} · ${

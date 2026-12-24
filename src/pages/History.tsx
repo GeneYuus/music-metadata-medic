@@ -269,7 +269,7 @@ export function History({onNavigateApply, onRollbackComplete}: HistoryProps) {
               aria-selected={filter === val}
               onClick={() => setFilter(val)}
               className={cn(
-                'px-3.5 py-1.5 text-[12px] font-medium transition-colors whitespace-nowrap cursor-pointer',
+                'archival-tab-transition px-3.5 py-1.5 text-[12px] font-medium whitespace-nowrap cursor-pointer',
                 filter === val
                   ? 'bg-background text-foreground'
                   : 'text-muted-foreground hover:text-foreground',
@@ -289,8 +289,9 @@ export function History({onNavigateApply, onRollbackComplete}: HistoryProps) {
             type="search"
             value={searchQuery}
             onChange={(e) => setSearchQuery(e.target.value)}
+            aria-label="Filter execution batches by batch number or status"
             placeholder="Filter by batch # or status…"
-            className="w-full border border-border bg-background py-1.5 pl-8 pr-3 text-[13px] text-foreground placeholder:text-muted-foreground focus:border-border-strong focus:outline-none"
+            className="w-full border border-border bg-background py-1.5 pl-8 pr-3 text-[13px] text-foreground placeholder:text-muted-foreground focus:border-border-strong"
           />
         </label>
       </div>
@@ -301,12 +302,12 @@ export function History({onNavigateApply, onRollbackComplete}: HistoryProps) {
           {Array.from({length: 3}).map((_, idx) => (
             <div
               key={idx}
-              className="h-[58px] border border-border bg-surface"
+              className="archival-card h-[54px] bg-surface"
             />
           ))}
         </div>
       ) : filteredBatches.length === 0 ? (
-        <div className="border border-border bg-surface px-6 py-12 text-center space-y-3">
+        <div className="archival-card bg-surface px-6 py-10 text-center space-y-3">
           <p className="text-[14px] text-foreground">
             {batches.length === 0
               ? 'No execution batches recorded yet.'
@@ -317,20 +318,20 @@ export function History({onNavigateApply, onRollbackComplete}: HistoryProps) {
           </p>
         </div>
       ) : (
-        <div className="border border-border bg-background overflow-x-auto">
+        <div className="archival-card bg-background overflow-x-auto">
           <table className="w-full border-collapse text-left text-[13px]">
             <thead>
-              <tr className="border-b border-border bg-surface text-[12px] text-muted-foreground">
-                <th className="py-3 pl-5 pr-3 font-medium">Batch</th>
-                <th className="py-3 px-3 font-medium">Executed</th>
-                <th className="py-3 px-3 font-medium">Scope</th>
-                <th className="py-3 px-3 text-right font-medium">Tracks</th>
-                <th className="py-3 px-3 text-right font-medium">Art Saved</th>
-                <th className="py-3 px-3 font-medium">Status</th>
-                <th className="py-3 pl-3 pr-5 text-right font-medium">Action</th>
+              <tr className="border-b border-border-side bg-surface text-[12px] text-muted-foreground">
+                <th className="py-2.5 pl-4 pr-3 font-medium">Batch</th>
+                <th className="py-2.5 px-3 font-medium">Executed</th>
+                <th className="py-2.5 px-3 font-medium">Scope</th>
+                <th className="py-2.5 px-3 text-right font-medium">Tracks</th>
+                <th className="py-2.5 px-3 text-right font-medium">Art Saved</th>
+                <th className="py-2.5 px-3 font-medium">Status</th>
+                <th className="py-2.5 pl-3 pr-4 text-right font-medium">Action</th>
               </tr>
             </thead>
-            <tbody className="divide-y divide-border">
+            <tbody className="divide-y divide-border-side">
               {filteredBatches.map((batch) => {
                 const isExpanded = expandedBatchId === batch.id;
                 const detail = detailsById[batch.id];
@@ -389,7 +390,7 @@ export function History({onNavigateApply, onRollbackComplete}: HistoryProps) {
               <div className="space-y-2">
                 <h2
                   id="rollback-dialog-title"
-                  className="text-[16px] font-semibold text-foreground"
+                  className="text-[16px] font-semibold tabular-nums text-foreground"
                 >
                   Rollback Batch #{confirmBatch.id}?
                 </h2>
@@ -437,8 +438,9 @@ export function History({onNavigateApply, onRollbackComplete}: HistoryProps) {
                 <button
                   type="button"
                   disabled={rollingBack}
+                  aria-label={`Confirm rollback of Batch #${confirmBatch.id}`}
                   onClick={() => void handleConfirmRollback()}
-                  className="inline-flex items-center gap-2 border border-danger bg-danger px-4 py-2 text-[13px] font-medium text-white hover:opacity-90 transition-opacity cursor-pointer disabled:opacity-55"
+                  className="archival-tab-transition inline-flex items-center gap-2 border border-danger bg-danger px-4 py-2 text-[13px] font-medium text-danger-foreground hover:opacity-90 cursor-pointer disabled:opacity-55"
                 >
                   <RotateCcw className="h-3.5 w-3.5" aria-hidden="true" />
                   <span>{rollingBack ? 'Restoring…' : 'Confirm Rollback'}</span>
@@ -484,11 +486,16 @@ function BatchTableRowGroup({
   return (
     <>
       <tr className="hover:bg-surface transition-colors">
-        <td className="py-3.5 pl-5 pr-3 whitespace-nowrap">
+        <td className="py-3 pl-4 pr-3 whitespace-nowrap">
           <button
             type="button"
             onClick={onToggleExpand}
             aria-expanded={isExpanded}
+            aria-label={
+              isExpanded
+                ? `Collapse file records for Batch #${batch.id}`
+                : `Expand file records for Batch #${batch.id}`
+            }
             className="inline-flex items-center gap-2 font-mono font-medium tabular-nums text-foreground hover:underline cursor-pointer"
           >
             {isExpanded ? (
@@ -499,34 +506,35 @@ function BatchTableRowGroup({
             <span>#{batch.id}</span>
           </button>
         </td>
-        <td className="py-3.5 px-3 font-mono text-[12px] tabular-nums text-foreground-secondary whitespace-nowrap">
+        <td className="py-3 px-3 font-mono text-[12px] tabular-nums text-foreground-secondary whitespace-nowrap">
           {formatTimestamp(batch.completed_at || batch.started_at)}
         </td>
-        <td className="py-3.5 px-3 text-[12px] text-muted-foreground whitespace-nowrap">
+        <td className="py-3 px-3 text-[12px] text-muted-foreground whitespace-nowrap">
           {scopeText}
         </td>
-        <td className="py-3.5 px-3 text-right font-mono text-[12px] tabular-nums text-foreground whitespace-nowrap">
+        <td className="py-3 px-3 text-right font-mono text-[12px] tabular-nums text-foreground whitespace-nowrap">
           {batch.succeeded_items}/{batch.total_items}
           {batch.failed_items > 0 && (
             <span className="text-danger"> ({batch.failed_items} err)</span>
           )}
         </td>
-        <td className="py-3.5 px-3 text-right font-mono text-[12px] tabular-nums text-muted-foreground whitespace-nowrap">
+        <td className="py-3 px-3 text-right font-mono text-[12px] tabular-nums text-muted-foreground whitespace-nowrap">
           {batch.artwork_optimized_count > 0
             ? `${batch.artwork_optimized_count} · ${formatBytesSaved(batch.artwork_bytes_saved)}`
             : '—'}
         </td>
-        <td className="py-3.5 px-3 whitespace-nowrap">
+        <td className="py-3 px-3 whitespace-nowrap">
           <span className={cn('text-[12px] font-medium', statusTone)}>
             {statusLabel}
           </span>
         </td>
-        <td className="py-3.5 pl-3 pr-5 text-right whitespace-nowrap">
+        <td className="py-3 pl-3 pr-4 text-right whitespace-nowrap">
           {canRollback ? (
             <button
               type="button"
+              aria-label={`Rollback Batch #${batch.id}`}
               onClick={onRequestRollback}
-              className="inline-flex items-center gap-1.5 border border-border bg-background px-3 py-1 text-[12px] font-medium text-foreground hover:border-danger hover:text-danger transition-colors cursor-pointer"
+              className="archival-tab-transition inline-flex items-center gap-1.5 border border-border bg-background px-3 py-1 text-[12px] font-medium text-foreground hover:border-danger hover:text-danger cursor-pointer"
             >
               <RotateCcw className="h-3 w-3" aria-hidden="true" />
               <span>Rollback Batch</span>

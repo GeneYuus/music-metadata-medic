@@ -22,7 +22,7 @@ export function EmptyArchiveState({
   return (
     <section
       aria-label="Empty library archive state"
-      className="border border-border bg-surface px-6 py-12 sm:px-10 sm:py-16"
+      className="archival-card bg-surface px-6 py-10 sm:px-8 sm:py-12"
     >
       <div className="mx-auto max-w-2xl space-y-6">
         <div className="space-y-2">

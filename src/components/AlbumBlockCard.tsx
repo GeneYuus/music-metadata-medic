@@ -1,7 +1,5 @@
 import {ChevronDown, ChevronRight} from 'lucide-react';
-import {AnimatePresence, motion} from 'motion/react';
 import type {AlbumBlock, IssueType} from '../lib/api';
-import {disclosureFadeVariants} from '../lib/motion';
 import {createSpecularHandlers} from '../lib/specular-fx';
 import {
   cn,
@@ -12,6 +10,7 @@ import {
 
 interface AlbumBlockCardProps {
   block: AlbumBlock;
+  staggerIndex?: number;
   expanded: boolean;
   onToggle: () => void;
   nested?: boolean;
@@ -25,6 +24,7 @@ const ISSUE_LABELS: Record<IssueType, string> = {
 
 export function AlbumBlockCard({
   block,
+  staggerIndex,
   expanded,
   onToggle,
   nested = false,
@@ -32,11 +32,16 @@ export function AlbumBlockCard({
   const specular = createSpecularHandlers<HTMLButtonElement>();
   const hasSplit = block.issue_types.includes('split_album');
   const hasIssues = block.issue_types.length > 0;
+  const staggerSlot =
+    !nested && staggerIndex !== undefined && staggerIndex >= 0 && staggerIndex < 8
+      ? String(staggerIndex)
+      : undefined;
 
   return (
     <article
+      data-stagger-slot={staggerSlot}
       className={cn(
-        'border border-border bg-surface transition-colors',
+        'archival-list-item archival-card archival-tab-transition bg-surface',
         expanded && 'border-border-strong bg-background',
         nested && 'bg-background',
       )}
@@ -46,12 +51,17 @@ export function AlbumBlockCard({
         type="button"
         onClick={onToggle}
         aria-expanded={expanded}
+        aria-label={
+          expanded
+            ? `Hide tracks for album ${block.album} by ${block.album_artist}`
+            : `Inspect tracks for album ${block.album} by ${block.album_artist}`
+        }
         {...specular}
-        className="archival-specular flex w-full items-start justify-between gap-4 p-4 text-left transition-colors hover:bg-surface-elevated/60 cursor-pointer"
+        className="archival-specular archival-tab-transition flex w-full items-start justify-between gap-4 px-4 py-3.5 text-left hover:bg-surface-elevated/60 cursor-pointer"
       >
-        <div className="min-w-0 flex-1 space-y-1.5">
-          <div className="flex flex-wrap items-baseline gap-x-2.5 gap-y-1">
-            <h3 className="text-[15px] font-medium text-foreground truncate max-w-full">
+        <div className="min-w-0 flex-1 space-y-1">
+          <div className="flex flex-wrap items-baseline gap-x-2.5 gap-y-0.5">
+            <h3 className="text-[15px] font-medium tracking-[-0.01em] text-foreground truncate max-w-full">
               {block.album}
             </h3>
             {block.year && (
@@ -71,7 +81,9 @@ export function AlbumBlockCard({
             {block.formats.length > 0 && (
               <>
                 <span aria-hidden="true">·</span>
-                <span className="font-mono">{block.formats.join(' / ')}</span>
+                <span className="font-mono tabular-nums">
+                  {block.formats.join(' / ')}
+                </span>
               </>
             )}
             <span aria-hidden="true">·</span>
@@ -113,16 +125,13 @@ export function AlbumBlockCard({
       </button>
 
       {/* Layer 2: In-place progressive disclosure (raw paths, Artist vs Album Artist, format/bitrate) */}
-      <AnimatePresence initial={false}>
-        {expanded && (
-          <motion.div
-            key="layer-2"
-            variants={disclosureFadeVariants}
-            initial="initial"
-            animate="animate"
-            exit="exit"
-            className="border-t border-border bg-background px-4 py-4 space-y-4"
-          >
+      <div
+        className="archival-disclosure"
+        data-open={expanded ? 'true' : 'false'}
+        aria-hidden={!expanded}
+      >
+        <div className="archival-disclosure-inner">
+          <div className="border-t border-border-side bg-background px-4 py-3.5 space-y-3.5">
             {/* Diagnostic summary */}
             <div className="grid grid-cols-1 gap-3 text-[12px] md:grid-cols-2">
               <div className="space-y-1">
@@ -144,7 +153,7 @@ export function AlbumBlockCard({
             </div>
 
             {block.issue_reasons.length > 0 && (
-              <div className="border-t border-border pt-3 space-y-1">
+              <div className="border-t border-border-side pt-3 space-y-1">
                 <div className="text-[12px] font-medium text-muted-foreground">
                   Audit Findings
                 </div>
@@ -165,10 +174,10 @@ export function AlbumBlockCard({
             )}
 
             {/* High-density tabular track audit grid */}
-            <div className="overflow-x-auto border-t border-border pt-3">
+            <div className="overflow-x-auto border-t border-border-side pt-2.5">
               <table className="w-full border-collapse text-left text-[12px]">
                 <thead>
-                  <tr className="border-b border-border text-muted-foreground">
+                  <tr className="border-b border-border-side text-muted-foreground">
                     <th className="py-2 pr-3 font-medium whitespace-nowrap">#</th>
                     <th className="py-2 pr-3 font-medium whitespace-nowrap">Title</th>
                     <th className="py-2 pr-3 font-medium whitespace-nowrap">Artist</th>
@@ -240,9 +249,9 @@ export function AlbumBlockCard({
                 </tbody>
               </table>
             </div>
-          </motion.div>
-        )}
-      </AnimatePresence>
+          </div>
+        </div>
+      </div>
     </article>
   );
 }

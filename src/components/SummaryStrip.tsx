@@ -77,17 +77,17 @@ export function SummaryStrip({
     .join(' · ');
 
   return (
-    <section aria-label="Library audit counters" className="space-y-4">
-      <div className="flex flex-col gap-2 sm:flex-row sm:items-baseline sm:justify-between">
+    <section aria-label="Library audit counters" className="space-y-3.5">
+      <div className="flex flex-col gap-1.5 sm:flex-row sm:items-baseline sm:justify-between">
         <div>
-          <h1 className="text-[22px] font-medium tracking-tight text-foreground">
+          <h1 className="text-[20px] font-medium tracking-[-0.02em] text-foreground">
             Library Audit Overview
           </h1>
           <p className="mt-0.5 text-[13px] text-muted-foreground">
             Read-only pass · Audio files are never modified, tagged, or moved
           </p>
         </div>
-        <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-[12px] font-mono tabular-nums text-muted-foreground">
+        <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1 text-[12px] font-mono tabular-nums text-muted-foreground">
           <span>{lastScanText}</span>
           {mountText && (
             <>
@@ -98,8 +98,8 @@ export function SummaryStrip({
         </div>
       </div>
 
-      {/* 4-column flat archival counter bar with 1px hairline dividers */}
-      <div className="grid grid-cols-1 border border-border bg-surface sm:grid-cols-2 lg:grid-cols-4 divide-y sm:divide-y-0 sm:divide-x divide-border">
+      {/* 4-column flat archival counter bar with 1px hairline borders & top-edge highlight */}
+      <div className="archival-card grid grid-cols-1 bg-surface sm:grid-cols-2 lg:grid-cols-4 divide-y sm:divide-y-0 sm:divide-x divide-border-side">
         {cards.map((card) => {
           const isSelected = activeFilter === card.key;
           return (
@@ -109,7 +109,7 @@ export function SummaryStrip({
               onClick={() => onSelectFilter(card.key)}
               aria-pressed={isSelected}
               className={cn(
-                'group flex flex-col items-start justify-between p-5 text-left transition-colors cursor-pointer',
+                'group flex flex-col items-start justify-between px-4 py-3.5 text-left transition-colors cursor-pointer',
                 isSelected
                   ? 'bg-background'
                   : 'bg-surface hover:bg-surface-elevated',
@@ -119,11 +119,11 @@ export function SummaryStrip({
                 {card.label}
               </span>
               {loading ? (
-                <span className="mt-2 block h-8 w-20 bg-surface-elevated" />
+                <span className="mt-1.5 block h-7 w-20 bg-surface-elevated" />
               ) : (
                 <span
                   className={cn(
-                    'mt-2 font-mono text-[28px] font-medium leading-none tracking-tight tabular-nums',
+                    'mt-1.5 font-mono text-[26px] font-medium leading-none tracking-tight tabular-nums',
                     card.emphasis === 'danger' && 'text-danger',
                     card.emphasis === 'warning' && 'text-warning',
                     card.emphasis === 'neutral' && 'text-foreground',
@@ -132,7 +132,7 @@ export function SummaryStrip({
                   {card.value.toLocaleString()}
                 </span>
               )}
-              <span className="mt-2.5 text-[12px] text-muted-foreground">
+              <span className="mt-2 text-[12px] tabular-nums text-muted-foreground">
                 {card.detail}
               </span>
             </button>
@@ -146,7 +146,7 @@ export function SummaryStrip({
           variants={fadeVariants}
           initial="initial"
           animate="animate"
-          className="border border-border bg-surface px-5 py-3.5"
+          className="archival-card bg-surface px-4 py-3"
           role="status"
           aria-live="polite"
         >
@@ -161,7 +161,7 @@ export function SummaryStrip({
               {scanStatus.total_files > 0 ? ` (${progressPct}%)` : ''}
             </span>
           </div>
-          <div className="mt-2.5 h-1 w-full bg-surface-elevated overflow-hidden">
+          <div className="mt-2 h-1 w-full bg-surface-elevated overflow-hidden">
             <div
               className="h-full bg-foreground transition-[width] duration-200"
               style={{

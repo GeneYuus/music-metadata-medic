@@ -1,7 +1,7 @@
 import {CheckCheck, RefreshCw, Search} from 'lucide-react';
-import {motion} from 'motion/react';
 import {useCallback, useEffect, useMemo, useState} from 'react';
 import {ProposalCard} from '../components/ProposalCard';
+import {useTriageShortcuts} from '../hooks/useTriageShortcuts';
 import {
   batchApproveProposals,
   fetchProposals,
@@ -14,7 +14,6 @@ import {
   type ProposalRecord,
   type ProposalStatusFilter,
 } from '../lib/api';
-import {fadeVariants} from '../lib/motion';
 import {cn} from '../lib/utils';
 
 interface TriageQueueProps {
@@ -36,14 +35,6 @@ const KIND_TABS: Array<{id: ProposalKindFilter; label: string}> = [
   {id: 'artist_normalization', label: 'Artist Normalization'},
   {id: 'album_consolidation', label: 'Album Consolidation'},
 ];
-
-function isTypingTarget(target: EventTarget | null): boolean {
-  if (!(target instanceof HTMLElement)) return false;
-  const tag = target.tagName;
-  if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return true;
-  if (target.isContentEditable) return true;
-  return false;
-}
 
 export function TriageQueue({
   summary,
@@ -213,76 +204,63 @@ export function TriageQueue({
     });
   }, []);
 
-  // Focus-managed keyboard triage: J/K, E, A, S, Shift+A
-  useEffect(() => {
-    function handleKeyDown(event: KeyboardEvent) {
-      if (event.metaKey || event.ctrlKey || event.altKey) return;
-      if (isTypingTarget(event.target) || editingId !== null) return;
-      if (proposals.length === 0) return;
+  const activeProposal = proposals[focusedIndex] ?? null;
 
-      const key = event.key;
-
-      if (key === 'A' && event.shiftKey) {
-        event.preventDefault();
-        void handleBatchApprove();
-        return;
+  useTriageShortcuts({
+    itemCount: proposals.length,
+    editingActive: editingId !== null,
+    canMutateActive:
+      Boolean(activeProposal && activeProposal.status === 'pending') &&
+      busyId === null &&
+      !batchBusy,
+    canBatchApprove: visibleBatchEligibleIds.length > 0 && !batchBusy,
+    onNext: useCallback(() => {
+      setFocusedIndex((prev) => Math.min(proposals.length - 1, prev + 1));
+    }, [proposals.length]),
+    onPrev: useCallback(() => {
+      setFocusedIndex((prev) => Math.max(0, prev - 1));
+    }, []),
+    onExpand: useCallback(() => {
+      const current = proposals[focusedIndex];
+      if (current) toggleExpand(current.id);
+    }, [proposals, focusedIndex, toggleExpand]),
+    onApprove: useCallback(() => {
+      const current = proposals[focusedIndex];
+      if (current && current.status === 'pending' && busyId === null) {
+        void applyProposalPatch(
+          current.id,
+          {status: 'approved', save_alias: true},
+          `Approved: ${current.summary}`,
+        );
       }
-
-      const lower = key.toLowerCase();
-      if (lower === 'j') {
-        event.preventDefault();
-        setFocusedIndex((prev) => Math.min(proposals.length - 1, prev + 1));
-      } else if (lower === 'k') {
-        event.preventDefault();
-        setFocusedIndex((prev) => Math.max(0, prev - 1));
-      } else if (lower === 'e') {
-        event.preventDefault();
-        const active = proposals[focusedIndex];
-        if (active) toggleExpand(active.id);
-      } else if (lower === 'a' && !event.shiftKey) {
-        const active = proposals[focusedIndex];
-        if (active && active.status === 'pending' && busyId === null) {
-          event.preventDefault();
-          void applyProposalPatch(
-            active.id,
-            {status: 'approved', save_alias: true},
-            `Approved: ${active.summary}`,
-          );
-        }
-      } else if (lower === 's') {
-        const active = proposals[focusedIndex];
-        if (active && active.status === 'pending' && busyId === null) {
-          event.preventDefault();
-          void applyProposalPatch(
-            active.id,
-            {status: 'skipped'},
-            `Skipped: ${active.summary}`,
-          );
-        }
+    }, [proposals, focusedIndex, busyId, applyProposalPatch]),
+    onSkip: useCallback(() => {
+      const current = proposals[focusedIndex];
+      if (current && current.status === 'pending' && busyId === null) {
+        void applyProposalPatch(
+          current.id,
+          {status: 'skipped'},
+          `Skipped: ${current.summary}`,
+        );
       }
-    }
-
-    window.addEventListener('keydown', handleKeyDown);
-    return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [
-    proposals,
-    focusedIndex,
-    editingId,
-    busyId,
-    toggleExpand,
-    applyProposalPatch,
-    handleBatchApprove,
-  ]);
+    }, [proposals, focusedIndex, busyId, applyProposalPatch]),
+    onBatchApprove: useCallback(() => {
+      void handleBatchApprove();
+    }, [handleBatchApprove]),
+    onCloseEdit: useCallback(() => {
+      setEditingId(null);
+    }, []),
+  });
 
   const hasScannedLibrary = (summary?.total_tracks ?? 0) > 0;
 
   return (
-    <section aria-label="Normalization triage queue" className="space-y-6">
+    <section aria-label="Normalization triage queue" className="space-y-5">
       {/* Archival Header & Proposal Generation Controls */}
-      <div className="border border-border bg-surface p-6 space-y-5">
-        <div className="flex flex-col gap-4 lg:flex-row lg:items-start lg:justify-between">
-          <div className="space-y-1.5">
-            <h1 className="text-[20px] font-medium tracking-tight text-foreground">
+      <div className="archival-card bg-surface px-4 py-4 sm:px-5 sm:py-4 space-y-4">
+        <div className="flex flex-col gap-3 lg:flex-row lg:items-start lg:justify-between">
+          <div className="space-y-1">
+            <h1 className="text-[20px] font-medium tracking-[-0.02em] text-foreground">
               Dry-Run Triage Queue
             </h1>
             <p className="max-w-2xl text-[13px] text-muted-foreground">
@@ -296,9 +274,10 @@ export function TriageQueue({
             <button
               type="button"
               disabled={generating || !hasScannedLibrary}
+              aria-label="Generate normalization proposals from scanned library"
               onClick={() => void handleGenerate()}
               className={cn(
-                'inline-flex items-center gap-2 border px-4 py-2 text-[13px] font-medium transition-colors whitespace-nowrap shrink-0 cursor-pointer',
+                'archival-tab-transition inline-flex items-center gap-2 border px-3.5 py-1.5 text-[13px] font-medium whitespace-nowrap shrink-0 cursor-pointer',
                 'border-accent bg-accent text-accent-foreground hover:opacity-90 disabled:opacity-50 disabled:cursor-not-allowed',
               )}
             >
@@ -313,8 +292,47 @@ export function TriageQueue({
           </div>
         </div>
 
+        {/* Compact inline keyboard shortcut legend in Triage header */}
+        <div
+          aria-label="Keyboard triage shortcuts"
+          className="flex flex-wrap items-center justify-between gap-x-5 gap-y-1.5 border-t border-border-side pt-3 text-[12px] text-muted-foreground"
+        >
+          <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
+            <span>
+              <kbd className="font-mono font-medium text-foreground">J</kbd>
+              {' / '}
+              <kbd className="font-mono font-medium text-foreground">K</kbd> Navigate
+            </span>
+            <span aria-hidden="true">·</span>
+            <span>
+              <kbd className="font-mono font-medium text-foreground">E</kbd> Diff
+            </span>
+            <span aria-hidden="true">·</span>
+            <span>
+              <kbd className="font-mono font-medium text-foreground">A</kbd> Approve
+            </span>
+            <span aria-hidden="true">·</span>
+            <span>
+              <kbd className="font-mono font-medium text-foreground">S</kbd> Skip
+            </span>
+            <span aria-hidden="true">·</span>
+            <span>
+              <kbd className="font-mono font-medium text-foreground">Shift+A</kbd> Batch ≥ 95%
+            </span>
+            <span aria-hidden="true">·</span>
+            <span>
+              <kbd className="font-mono font-medium text-foreground">Esc</kbd> Close Edit
+            </span>
+          </div>
+          <span className="font-mono text-[11px] tabular-nums text-muted-foreground">
+            {editingId !== null
+              ? 'Shortcuts paused while editing'
+              : 'Dry run — zero audio files modified'}
+          </span>
+        </div>
+
         {/* Opt-in enrichment & threshold bar */}
-        <div className="flex flex-wrap items-center justify-between gap-4 border-t border-border pt-4 text-[12px]">
+        <div className="flex flex-wrap items-center justify-between gap-3 border-t border-border-side pt-3.5 text-[12px]">
           <div className="flex flex-wrap items-center gap-x-5 gap-y-2">
             <label className="inline-flex items-center gap-2 text-foreground-secondary cursor-pointer">
               <input
@@ -323,7 +341,9 @@ export function TriageQueue({
                 onChange={(e) => setUseMusicBrainz(e.target.checked)}
                 className="h-3.5 w-3.5 accent-foreground"
               />
-              <span>Enrich low-confidence releases via MusicBrainz (≤ 1 req/s)</span>
+              <span className="tabular-nums">
+                Enrich low-confidence releases via MusicBrainz (≤ 1 req/s)
+              </span>
             </label>
 
             <label className="inline-flex items-center gap-2 text-foreground-secondary cursor-pointer">
@@ -343,7 +363,7 @@ export function TriageQueue({
               aria-label="Fuzzy clustering threshold"
               value={similarityThreshold}
               onChange={(e) => setSimilarityThreshold(Number(e.target.value))}
-              className="border border-border bg-background px-2 py-1 font-mono text-[12px] tabular-nums text-foreground cursor-pointer"
+              className="border border-border-side bg-background px-2 py-1 font-mono text-[12px] tabular-nums text-foreground cursor-pointer"
             >
               <option value={85}>85%</option>
               <option value={90}>90% (default)</option>
@@ -353,33 +373,33 @@ export function TriageQueue({
         </div>
 
         {/* Ledger summary counters — unboxed archival hairline grid */}
-        <div className="grid grid-cols-2 gap-4 border-t border-border pt-4 sm:grid-cols-5">
+        <div className="grid grid-cols-2 gap-4 border-t border-border-side pt-3.5 sm:grid-cols-5">
           <div>
-            <div className="text-[11px] text-muted-foreground">Pending</div>
+            <div className="text-[12px] text-muted-foreground">Pending</div>
             <div className="font-mono text-[18px] font-medium tabular-nums text-foreground">
               {counts.pending}
             </div>
           </div>
           <div>
-            <div className="text-[11px] text-muted-foreground">Approved</div>
+            <div className="text-[12px] text-muted-foreground">Approved</div>
             <div className="font-mono text-[18px] font-medium tabular-nums text-success">
               {counts.approved}
             </div>
           </div>
           <div>
-            <div className="text-[11px] text-muted-foreground">Edited</div>
+            <div className="text-[12px] text-muted-foreground">Edited</div>
             <div className="font-mono text-[18px] font-medium tabular-nums text-foreground">
               {counts.edited}
             </div>
           </div>
           <div>
-            <div className="text-[11px] text-muted-foreground">Skipped</div>
+            <div className="text-[12px] text-muted-foreground">Skipped</div>
             <div className="font-mono text-[18px] font-medium tabular-nums text-muted-foreground">
               {counts.skipped}
             </div>
           </div>
           <div>
-            <div className="text-[11px] text-muted-foreground">
+            <div className="text-[12px] tabular-nums text-muted-foreground">
               Batch-Safe (≥ 95%)
             </div>
             <div className="font-mono text-[18px] font-medium tabular-nums text-foreground">
@@ -424,7 +444,7 @@ export function TriageQueue({
       )}
 
       {/* Filter Toolbar + Batch Approve High-Confidence Control */}
-      <div className="flex flex-col gap-3 border-b border-border pb-4">
+      <div className="flex flex-col gap-3 border-b border-border-side pb-3.5">
         <div className="flex flex-col gap-3 lg:flex-row lg:items-center lg:justify-between">
           {/* Status Filter Tabs */}
           <div
@@ -443,10 +463,10 @@ export function TriageQueue({
                   aria-selected={active}
                   onClick={() => setStatusFilter(tab.id)}
                   className={cn(
-                    'inline-flex items-baseline gap-1.5 border px-3 py-1.5 text-[12px] transition-colors whitespace-nowrap shrink-0 cursor-pointer',
+                    'archival-tab-transition inline-flex items-baseline gap-1.5 border px-3 py-1.5 text-[12px] whitespace-nowrap shrink-0 cursor-pointer',
                     active
                       ? 'border-accent bg-accent text-accent-foreground font-medium'
-                      : 'border-border bg-surface text-foreground-secondary hover:border-border-strong hover:text-foreground',
+                      : 'border-border-side bg-surface text-foreground-secondary hover:border-border-strong hover:text-foreground',
                   )}
                 >
                   <span>{tab.label}</span>
@@ -476,7 +496,7 @@ export function TriageQueue({
                 onChange={(e) => setSearchQuery(e.target.value)}
                 placeholder="Filter proposals or paths…"
                 aria-label="Filter proposals"
-                className="w-full border border-border bg-background py-1.5 pl-8 pr-3 text-[12px] text-foreground placeholder:text-muted-foreground focus:border-border-strong"
+                className="w-full border border-border-side bg-background py-1.5 pl-8 pr-3 text-[12px] text-foreground placeholder:text-muted-foreground focus:border-border-strong"
               />
             </div>
 
@@ -508,9 +528,10 @@ export function TriageQueue({
                 <button
                   key={k.id}
                   type="button"
+                  aria-pressed={active}
                   onClick={() => setKindFilter(k.id)}
                   className={cn(
-                    'py-0.5 border-b transition-colors whitespace-nowrap shrink-0 cursor-pointer',
+                    'archival-tab-transition py-0.5 border-b whitespace-nowrap shrink-0 cursor-pointer',
                     active
                       ? 'border-foreground font-medium text-foreground'
                       : 'border-transparent text-muted-foreground hover:text-foreground',
@@ -522,7 +543,7 @@ export function TriageQueue({
             })}
           </div>
 
-          <div className="font-mono text-[11px] tabular-nums text-muted-foreground">
+          <div className="font-mono text-[12px] tabular-nums text-muted-foreground">
             {proposals.length}{' '}
             {proposals.length === 1 ? 'proposal' : 'proposals'} shown
           </div>
@@ -531,16 +552,16 @@ export function TriageQueue({
 
       {/* Main Proposal List */}
       {loading ? (
-        <div className="space-y-3" aria-busy="true">
+        <div className="space-y-2.5" aria-busy="true">
           {Array.from({length: 3}).map((_, idx) => (
             <div
               key={idx}
-              className="h-[126px] border border-border bg-surface"
+              className="archival-card h-[108px] bg-surface"
             />
           ))}
         </div>
       ) : !hasScannedLibrary && counts.all === 0 ? (
-        <div className="border border-border bg-surface px-6 py-12 text-center space-y-4">
+        <div className="archival-card bg-surface px-6 py-10 text-center space-y-3.5">
           <div className="space-y-1">
             <p className="text-[15px] font-medium text-foreground">
               No scanned library tracks indexed yet
@@ -553,13 +574,13 @@ export function TriageQueue({
           <button
             type="button"
             onClick={onTriggerScan}
-            className="border border-accent bg-accent px-4 py-2 text-[13px] font-medium text-accent-foreground hover:opacity-90 cursor-pointer"
+            className="border border-accent bg-accent px-4 py-1.5 text-[13px] font-medium text-accent-foreground hover:opacity-90 cursor-pointer"
           >
             Scan Library
           </button>
         </div>
       ) : proposals.length === 0 ? (
-        <div className="border border-border bg-surface px-6 py-12 text-center space-y-4">
+        <div className="archival-card bg-surface px-6 py-10 text-center space-y-3.5">
           <div className="space-y-1">
             <p className="text-[15px] font-medium text-foreground">
               {counts.all === 0
@@ -568,7 +589,7 @@ export function TriageQueue({
                   ? 'All pending proposals have been triaged'
                   : 'No proposals match the current filter'}
             </p>
-            <p className="mx-auto max-w-md text-[13px] text-muted-foreground">
+            <p className="mx-auto max-w-md text-[13px] tabular-nums text-muted-foreground">
               {counts.all === 0
                 ? 'Run the normalization engine against your indexed tracks to cluster duplicate artists and consolidate split albums.'
                 : statusFilter === 'pending' && counts.pending === 0
@@ -582,7 +603,7 @@ export function TriageQueue({
                 type="button"
                 disabled={generating}
                 onClick={() => void handleGenerate()}
-                className="border border-accent bg-accent px-4 py-2 text-[13px] font-medium text-accent-foreground hover:opacity-90 cursor-pointer"
+                className="border border-accent bg-accent px-4 py-1.5 text-[13px] font-medium text-accent-foreground hover:opacity-90 cursor-pointer"
               >
                 Generate Proposals
               </button>
@@ -594,7 +615,7 @@ export function TriageQueue({
                   setKindFilter('all');
                   setSearchQuery('');
                 }}
-                className="border border-border bg-background px-3.5 py-1.5 text-[12px] text-foreground hover:border-border-strong cursor-pointer"
+                className="border border-border-side bg-background px-3.5 py-1.5 text-[12px] text-foreground hover:border-border-strong cursor-pointer"
               >
                 Show all proposals
               </button>
@@ -602,17 +623,15 @@ export function TriageQueue({
           </div>
         </div>
       ) : (
-        <motion.div
+        <div
           key={`queue-${statusFilter}-${kindFilter}-${debouncedQuery}`}
-          variants={fadeVariants}
-          initial="initial"
-          animate="animate"
-          className="space-y-3"
+          className="space-y-2.5"
         >
           {proposals.map((proposal, index) => (
             <ProposalCard
               key={proposal.id}
               proposal={proposal}
+              staggerIndex={index < 8 ? index : undefined}
               focused={index === focusedIndex}
               expanded={expandedIds.has(proposal.id)}
               editing={editingId === proposal.id}
@@ -650,41 +669,8 @@ export function TriageQueue({
               }}
             />
           ))}
-        </motion.div>
-      )}
-
-      {/* Quiet Archival Keyboard Shortcut Legend Rail */}
-      <footer
-        aria-label="Keyboard triage shortcuts"
-        className="flex flex-wrap items-center justify-between gap-x-6 gap-y-2 border-t border-border pt-4 text-[11px] text-muted-foreground"
-      >
-        <div className="flex flex-wrap items-center gap-x-4 gap-y-1">
-          <span>
-            <kbd className="font-mono text-foreground">J</kbd> /{' '}
-            <kbd className="font-mono text-foreground">K</kbd> Next / Prev
-          </span>
-          <span aria-hidden="true">·</span>
-          <span>
-            <kbd className="font-mono text-foreground">E</kbd> Expand diff
-          </span>
-          <span aria-hidden="true">·</span>
-          <span>
-            <kbd className="font-mono text-foreground">A</kbd> Approve
-          </span>
-          <span aria-hidden="true">·</span>
-          <span>
-            <kbd className="font-mono text-foreground">S</kbd> Skip
-          </span>
-          <span aria-hidden="true">·</span>
-          <span>
-            <kbd className="font-mono text-foreground">Shift+A</kbd> Batch
-            approve mechanical ≥ 95%
-          </span>
         </div>
-        <span className="font-mono tabular-nums">
-          Read-only dry run — zero audio files modified
-        </span>
-      </footer>
+      )}
     </section>
   );
 }

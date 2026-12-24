@@ -57,7 +57,7 @@ export function FilterToolbar({
   };
 
   return (
-    <div className="flex flex-col gap-3 border-b border-border pb-4 lg:flex-row lg:items-center lg:justify-between">
+    <div className="flex flex-col gap-3 border-b border-border-side pb-3.5 lg:flex-row lg:items-center lg:justify-between">
       {/* Segmented filter tabs */}
       <div
         role="tablist"
@@ -75,10 +75,10 @@ export function FilterToolbar({
               aria-selected={isActive}
               onClick={() => onFilterChange(option.value)}
               className={cn(
-                'inline-flex items-center gap-2 border px-3.5 py-2 text-[13px] transition-colors whitespace-nowrap shrink-0 cursor-pointer',
+                'archival-tab-transition inline-flex items-center gap-2 border px-3 py-1.5 text-[13px] whitespace-nowrap shrink-0 cursor-pointer',
                 isActive
                   ? 'border-foreground bg-foreground text-accent-foreground font-medium'
-                  : 'border-border bg-background text-foreground-secondary hover:border-border-strong hover:text-foreground',
+                  : 'border-border-side bg-background text-foreground-secondary hover:border-border-strong hover:text-foreground',
               )}
             >
               <span>{option.label}</span>
@@ -113,7 +113,7 @@ export function FilterToolbar({
             onChange={(e) => onSearchChange(e.target.value)}
             placeholder="Filter artists, albums, or paths"
             aria-label="Filter artists, albums, or paths"
-            className="w-full border border-border bg-background py-2 pl-9 pr-8 text-[13px] text-foreground placeholder:text-muted-foreground focus:border-foreground focus:outline-none"
+            className="w-full border border-border-side bg-background py-1.5 pl-9 pr-8 text-[13px] text-foreground placeholder:text-muted-foreground focus:border-foreground"
           />
           {searchQuery && (
             <button
