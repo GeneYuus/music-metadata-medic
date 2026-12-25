@@ -133,6 +133,8 @@ export function VideoHubOverview({
   const [filter, setFilter] = useState<VideoFilterId>('ALL');
   const [selectedIds, setSelectedIds] = useState<Set<number>>(() => new Set());
   const [loading, setLoading] = useState(true);
+  const [activeRemuxCount, setActiveRemuxCount] = useState(0);
+  const [activeJobMap, setActiveJobMap] = useState(() => new Map<number, {status: string; stage: string}>());
   const [scanning, setScanning] = useState(false);
   const [syncingArr, setSyncingArr] = useState(false);
   const [queueingBatch, setQueueingBatch] = useState(false);
@@ -141,7 +143,7 @@ export function VideoHubOverview({
   const loadData = useCallback(async () => {
     setLoading(true);
     try {
-      const [libRes, evRes] = await Promise.all([
+      const [libRes, evRes, jobsJson] = await Promise.all([
         fetchVideoLibrary({
           status:
             filter !== 'ALL' && filter !== 'FOREIGN' ? filter : undefined,
@@ -149,8 +151,45 @@ export function VideoHubOverview({
           q: searchQuery.startsWith('/') ? '' : searchQuery,
         }),
         fetchArrEvents(20).catch(() => ({items: [], total: 0})),
+        fetch('/api/video/jobs', {cache: 'no-store'})
+          .then((r) => (r.ok ? r.json() : {items: []}))
+          .catch(() => ({items: []})),
       ]);
-      setVideos(libRes.items);
+      const nextJobMap = new Map<number, {status: string; stage: string}>();
+      for (const j of (jobsJson as {items?: Array<{status?: string; stage?: string; video_file_id?: number | null}>}).items || []) {
+        if (j.status !== 'running' && j.status !== 'queued') continue;
+        const vid = j.video_file_id == null ? NaN : Number(j.video_file_id);
+        if (!Number.isInteger(vid) || vid <= 0) continue;
+        const prev = nextJobMap.get(vid);
+        if (!prev || j.status === 'running') {
+          nextJobMap.set(vid, {status: j.status, stage: (j.stage || 'remuxing').toLowerCase()});
+        }
+      }
+      setActiveJobMap(nextJobMap);
+      const nextVideos =
+        filter === 'REMUX_AUDIO_ONLY'
+          ? libRes.items.filter((v) => !nextJobMap.has(v.id))
+          : libRes.items;
+      setVideos(nextVideos);
+      if (filter === 'REMUX_AUDIO_ONLY' && !searchQuery.trim()) {
+        setActiveRemuxCount(libRes.items.length - nextVideos.length);
+      } else if (nextJobMap.size === 0) {
+        setActiveRemuxCount(0);
+      } else if (filter === 'ALL' && !searchQuery.trim()) {
+        setActiveRemuxCount(
+          libRes.items.filter((v) => v.roku_status === 'REMUX_AUDIO_ONLY' && nextJobMap.has(v.id)).length,
+        );
+      }
+      setSelectedIds((prev) => {
+        if (prev.size === 0) return prev;
+        let changed = false;
+        const next = new Set<number>();
+        for (const id of prev) {
+          if (!nextJobMap.has(id)) next.add(id);
+          else changed = true;
+        }
+        return changed ? next : prev;
+      });
       setCounts({
         by_status: libRes.counts.by_status,
         foreign_total: libRes.counts.foreign_total,
@@ -166,6 +205,16 @@ export function VideoHubOverview({
   useEffect(() => {
     void loadData();
   }, [loadData, refreshToken]);
+
+  useEffect(() => {
+    setSelectedIds(new Set());
+  }, [filter]);
+
+  useEffect(() => {
+    const onChanged = () => void loadData();
+    window.addEventListener('mm:video-jobs-changed', onChanged);
+    return () => window.removeEventListener('mm:video-jobs-changed', onChanged);
+  }, [loadData]);
 
   const handleScan = async () => {
     setScanning(true);
@@ -205,6 +254,7 @@ export function VideoHubOverview({
       const res = await enqueueVideoJobs({video_file_ids: ids});
       onNotify(`Queued ${res.enqueued} video remux job(s)`, 'success');
       setSelectedIds(new Set());
+      await loadData();
       onJobsChanged();
     } catch (err) {
       onNotify(err instanceof Error ? err.message : 'Failed to queue selected videos', 'danger');
@@ -253,7 +303,7 @@ export function VideoHubOverview({
 
   const filterOptions: Array<{id: VideoFilterId; label: string; count?: number}> = [
     {id: 'ALL', label: 'All', count: totalVideos},
-    {id: 'REMUX_AUDIO_ONLY', label: 'Needs Remux', count: counts.by_status.REMUX_AUDIO_ONLY || 0},
+    {id: 'REMUX_AUDIO_ONLY', label: 'Needs Remux', count: Math.max(0, (counts.by_status.REMUX_AUDIO_ONLY || 0) - activeRemuxCount)},
     {id: 'FOREIGN', label: 'Foreign Protected', count: counts.foreign_total || 0},
     {id: 'REVIEW_REQUIRED', label: 'Review Required', count: counts.by_status.REVIEW_REQUIRED || 0},
     {
@@ -378,9 +428,14 @@ export function VideoHubOverview({
               <tbody className="divide-y divide-border">
                 {videos.map((video) => {
                   const selected = selectedIds.has(video.id);
-                  const st = rokuStatusMeta(video.roku_status);
+                  const activeJob = activeJobMap.get(video.id);
+                  const st = activeJob
+                    ? activeJob.status === 'running'
+                      ? {label: activeJob.stage === 'swapping' ? 'Swapping' : 'Remuxing', tone: 'neutral' as const}
+                      : {label: 'Queued', tone: 'warning' as const}
+                    : rokuStatusMeta(video.roku_status);
                   const audio = getAudioSummary(video);
-                  const selectable = video.roku_status === 'REMUX_AUDIO_ONLY';
+                  const selectable = video.roku_status === 'REMUX_AUDIO_ONLY' && !activeJob;
                   return (
                     <tr key={video.id} className="hover:bg-[var(--fluent-layer-1-hover)]">
                       <td className="py-3 pl-4 pr-2 align-middle">

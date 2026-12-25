@@ -115,15 +115,18 @@ def normalize_album_alnum(album: Optional[str]) -> str:
     if not album:
         return ""
     work = album.translate(_UNICODE_NORM_TRANS).strip()
-    work = _DISC_MARKER_STRIP_RE.sub("", work).strip()
+    work = strip_disc_suffix(work)
     work = _TRAILING_YEAR_STRIP_RE.sub("", work).strip()
     return _ALNUM_STRIP_RE.sub("", work.lower())
 
 
 def strip_disc_suffix(album: Optional[str]) -> str:
+    # MM_QUIRK_PATCH_V1
     if not album:
         return ""
     work = album.translate(_UNICODE_NORM_TRANS).strip()
+    work = re.sub(r"(?:[-_ ]+CD[-_ ]+FLAC[-_ ]+\d{4}.*|[_ ]+flac|\s*\[flac\])$", "", work, flags=re.I).strip()
+    work = re.sub(r"\s+(?:CD|Disc)\s*\d+\b.*$", "", work, flags=re.I).strip()
     return _DISC_MARKER_STRIP_RE.sub("", work).strip(" -_")
 
 
@@ -474,6 +477,8 @@ def detect_music_anomalies(
         if polluted_aas:
             if len(distinct_artist_alnums) == 1:
                 proposed_aa = normalize_display_artist(distinct_artist_displays[0])
+            elif parsed_artist and not is_various_artists(parsed_artist):
+                proposed_aa = normalize_display_artist(parsed_artist)
             elif len(distinct_artist_alnums) >= 2:
                 proposed_aa = "Various Artists"
             elif parsed_artist:
@@ -638,8 +643,8 @@ def detect_music_anomalies(
                     )
                 )
 
-        # Detector 4: MULTI_ARTIST_NON_VA_SPLIT (MEDIUM)
-        elif len(distinct_artist_alnums) >= 2:
+        # Detector 4: MULTI_ARTIST_NON_VA_SPLIT (DISABLED - always defer to folder artist)
+        elif False and len(distinct_artist_alnums) >= 2:
             # Check if every track already has Various Artists OR a valid joint collaboration
             all_va = (
                 missing_aa_count == 0

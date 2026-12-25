@@ -2,6 +2,8 @@ from __future__ import annotations
 
 import asyncio
 import errno
+import threading
+import contextlib
 import json
 import os
 import re
@@ -80,33 +82,63 @@ def _assert_path_confined(path: Path, allowed_roots: Sequence[Path], label: str)
     )
 
 
-def _move_file_exdev_safe(src: Path, dst: Path) -> None:
+def _move_file_exdev_safe(src: Path, dst: Path, progress_cb: Optional[Any] = None) -> None:
     """
     Move `src` -> `dst`, handling cross-filesystem moves (`EXDEV`, e.g., D: <-> C:/Temp/media-medic)
-    safely via copy-to-temp + fsync + atomic os.replace + source unlink.
+    safely via 4 MB chunked copy-to-temp + fsync + atomic os.replace + source unlink with telemetry.
     """
     if not src.is_file():
         raise FileNotFoundError(f"Source file does not exist: {src}")
     dst.parent.mkdir(parents=True, exist_ok=True)
+    total_bytes = int(src.stat().st_size)
 
     try:
         os.replace(str(src), str(dst))
+        if progress_cb is not None:
+            progress_cb(total_bytes, total_bytes, 0.0)
         return
     except OSError as exc:
         if exc.errno != errno.EXDEV:
-            # Windows / WSL cross-drive moves can raise EXDEV or generic OSError when crossing mounts
             if dst.exists() and not src.exists():
+                if progress_cb is not None:
+                    progress_cb(total_bytes, total_bytes, 0.0)
                 return
             if exc.errno not in {errno.EXDEV, errno.EACCES, errno.EPERM}:
-                # Fall through to copy+replace only for cross-device / rename failures
                 pass
 
-    tmp_dst = dst.parent / f".{dst.name}.mm_swapping_{os.getpid()}"
+    tmp_dst = dst.parent / f".{dst.name}.mm_swapping_{os.getpid()}_{threading.get_ident()}"
+    chunk_size = 4 * 1024 * 1024
+    copied = 0
+    ema_mbps = 0.0
+    last_emit = time.monotonic()
+    last_bytes = 0
     try:
-        shutil.copy2(str(src), str(tmp_dst))
+        with open(src, "rb") as fsrc, open(tmp_dst, "wb") as fdst:
+            while True:
+                buf = fsrc.read(chunk_size)
+                if not buf:
+                    break
+                fdst.write(buf)
+                copied += len(buf)
+                if progress_cb is not None:
+                    now = time.monotonic()
+                    dt = now - last_emit
+                    if dt >= 0.5 or copied >= total_bytes:
+                        inst = ((copied - last_bytes) / max(dt, 0.001)) / (1024.0 * 1024.0)
+                        ema_mbps = inst if ema_mbps <= 0.0 else (0.3 * inst + 0.7 * ema_mbps)
+                        try:
+                            progress_cb(copied, total_bytes, ema_mbps)
+                        except Exception:
+                            pass
+                        last_emit = now
+                        last_bytes = copied
+            fdst.flush()
+            try:
+                os.fsync(fdst.fileno())
+            except OSError:
+                pass
         try:
-            with open(tmp_dst, "rb") as fh:
-                os.fsync(fh.fileno())
+            shutil.copystat(str(src), str(tmp_dst))
         except OSError:
             pass
         os.replace(str(tmp_dst), str(dst))
@@ -282,6 +314,7 @@ def safe_cross_drive_swap(
     target_output_path: Path,
     staging_root: Path,
     allowed_media_roots: Sequence[Path],
+    progress_cb: Optional[Any] = None,
 ) -> dict[str, Any]:
     """
     EXDEV-safe cross-drive swap:
@@ -305,14 +338,26 @@ def safe_cross_drive_swap(
     if not work_confined.is_file():
         raise FileNotFoundError(f"Verified work output missing before swap: {work_confined}")
 
+    src_total = int(src_confined.stat().st_size)
+    work_total = int(work_confined.stat().st_size)
+    combined_total = max(1, src_total + work_total)
+
+    def _cb_backup(copied: int, total: int, mbps: float) -> None:
+        if progress_cb is not None:
+            progress_cb("Backup", copied, total, copied, combined_total, mbps)
+
+    def _cb_write(copied: int, total: int, mbps: float) -> None:
+        if progress_cb is not None:
+            progress_cb("Write", copied, total, src_total + copied, combined_total, mbps)
+
     # Step A: Move original off D: to /staging/backups/<job_id>/<original_filename> FIRST
     backup_dir.mkdir(parents=True, exist_ok=True)
-    _move_file_exdev_safe(src_confined, backup_confined)
+    _move_file_exdev_safe(src_confined, backup_confined, progress_cb=_cb_backup)
     backup_size = int(backup_confined.stat().st_size)
 
     # Step B: Move verified temp output onto D:
     try:
-        _move_file_exdev_safe(work_confined, dst_confined)
+        _move_file_exdev_safe(work_confined, dst_confined, progress_cb=_cb_write)
     except Exception:
         # Roll back immediately: remove partial target on D: and restore backup
         if dst_confined.exists():
@@ -766,6 +811,10 @@ class VideoJobWorker:
         self._active_procs: dict[int, asyncio.subprocess.Process] = {}
         self._cancelled_jobs: set[int] = set()
         self._lock: Optional[asyncio.Lock] = None
+        self._max_encode_workers: int = max(1, min(4, int(os.environ.get("MEDIA_MEDIC_VIDEO_CONCURRENCY", "2"))))
+        self._encode_sem: Optional[asyncio.Semaphore] = None
+        self._swap_lock: Optional[asyncio.Lock] = None
+        self._job_tasks: dict[int, asyncio.Task[None]] = {}
 
     def notify(self) -> None:
         if self._wake_event is not None:
@@ -811,6 +860,9 @@ class VideoJobWorker:
         self._stop_event = asyncio.Event()
         self._wake_event = asyncio.Event()
         self._lock = asyncio.Lock()
+        self._encode_sem = asyncio.Semaphore(self._max_encode_workers)
+        self._swap_lock = asyncio.Lock()
+        self._job_tasks = {}
         self._task = asyncio.create_task(self._loop(target_db), name="mm-video-worker")
 
     async def stop(self) -> None:
@@ -825,6 +877,11 @@ class VideoJobWorker:
                     proc.terminate()
                 except ProcessLookupError:
                     pass
+        for t in list(self._job_tasks.values()):
+            t.cancel()
+        if self._job_tasks:
+            await asyncio.gather(*list(self._job_tasks.values()), return_exceptions=True)
+            self._job_tasks.clear()
         if self._task is not None:
             self._task.cancel()
             try:
@@ -833,27 +890,46 @@ class VideoJobWorker:
                 pass
             self._task = None
 
+    async def _run_job_task(self, job_id: int, db_path: Path) -> None:
+        try:
+            await self.process_job(job_id, db_path=db_path)
+        except Exception:
+            pass
+        finally:
+            self._job_tasks.pop(job_id, None)
+            self.notify()
+
     async def _loop(self, db_path: Path) -> None:
         assert self._stop_event is not None
         assert self._wake_event is not None
         while not self._stop_event.is_set():
-            next_job_id: Optional[int] = None
-            try:
-                with db_session(db_path) as conn:
-                    row = conn.execute(
-                        "SELECT id FROM video_jobs WHERE status = 'queued' ORDER BY id ASC LIMIT 1"
-                    ).fetchone()
-                    if row is not None:
-                        next_job_id = int(row["id"])
-            except Exception:
-                next_job_id = None
-
-            if next_job_id is not None:
+            if self._encode_sem is None:
+                self._encode_sem = asyncio.Semaphore(self._max_encode_workers)
+            launched = False
+            if len(self._job_tasks) < (self._max_encode_workers + 1) and not self._encode_sem.locked():
+                next_job_id: Optional[int] = None
                 try:
-                    await self.process_job(next_job_id, db_path=db_path)
+                    with db_session(db_path) as conn:
+                        rows = conn.execute(
+                            "SELECT id FROM video_jobs WHERE status = 'queued' ORDER BY id ASC LIMIT 25"
+                        ).fetchall()
+                        for r in rows:
+                            cid = int(r["id"])
+                            if cid not in self._job_tasks:
+                                next_job_id = cid
+                                break
                 except Exception:
-                    # process_job records failure cleanly into SQLite
-                    pass
+                    next_job_id = None
+
+                if next_job_id is not None:
+                    self._job_tasks[next_job_id] = asyncio.create_task(
+                        self._run_job_task(next_job_id, db_path),
+                        name=f"mm-video-job-{next_job_id}",
+                    )
+                    launched = True
+
+            if launched:
+                await asyncio.sleep(0.05)
                 continue
 
             self._wake_event.clear()
@@ -1004,10 +1080,13 @@ class VideoJobWorker:
         target_db = db_path or get_db_path()
         init_db(target_db)
 
-        if self._lock is None:
-            self._lock = asyncio.Lock()
+        if self._encode_sem is None:
+            self._encode_sem = asyncio.Semaphore(self._max_encode_workers)
+        if self._swap_lock is None:
+            self._swap_lock = asyncio.Lock()
 
-        async with self._lock:
+        async with contextlib.AsyncExitStack() as _encode_stack:
+            await _encode_stack.enter_async_context(self._encode_sem)
             with db_session(target_db) as conn:
                 job_row = _get_job_row(conn, job_id)
                 if job_row is None:
@@ -1131,17 +1210,66 @@ class VideoJobWorker:
                 if job_id in self._cancelled_jobs:
                     raise JobCancelledError("Job cancelled before swap")
 
-                # Stage 3: EXDEV-Safe Cross-Drive Swap (move original off D: FIRST, then verified output onto D:)
-                _update_job_fields(target_db, job_id, stage="swapping")
-                swap_result = await asyncio.to_thread(
-                    safe_cross_drive_swap,
-                    job_id=job_id,
-                    source_path=src_confined,
-                    work_output_path=work_path,
-                    target_output_path=final_target,
-                    staging_root=cfg.staging_root,
-                    allowed_media_roots=allowed_media_roots,
+                # Release encode slot so another FFmpeg job starts immediately while this job swaps on the dedicated swap lane
+                await _encode_stack.aclose()
+                self.notify()
+
+                work_out_size = int(work_path.stat().st_size) if work_path.is_file() else None
+                _update_job_fields(
+                    target_db,
+                    job_id,
+                    stage="swapping",
+                    progress_pct=0.0,
+                    speed="Waiting for disk swap...",
+                    eta_seconds=None,
+                    output_size_bytes=work_out_size,
                 )
+
+                def _on_swap_progress(
+                    phase: str,
+                    phase_copied: int,
+                    phase_total: int,
+                    overall_copied: int,
+                    overall_total: int,
+                    mbps: float,
+                ) -> None:
+                    pct = round(min(99.9, (overall_copied / max(1, overall_total)) * 100.0), 1)
+                    if phase_total >= 1024 ** 3:
+                        sz = f"{phase_copied / (1024 ** 3):.1f}/{phase_total / (1024 ** 3):.1f} GB"
+                    else:
+                        sz = f"{phase_copied / (1024 ** 2):.0f}/{phase_total / (1024 ** 2):.0f} MB"
+                    spd = f"{phase} {sz} · {mbps:.0f} MB/s" if mbps > 0.1 else f"{phase} {sz}"
+                    rem_bytes = max(0, overall_total - overall_copied)
+                    eta = round(rem_bytes / (mbps * 1024.0 * 1024.0), 1) if mbps > 0.1 else None
+                    _update_job_fields(
+                        target_db,
+                        job_id,
+                        stage="swapping",
+                        progress_pct=pct,
+                        speed=spd,
+                        eta_seconds=eta,
+                    )
+
+                # Stage 3: Dedicated single-lane sequential disk swap with live chunked progress
+                async with self._swap_lock:
+                    _update_job_fields(
+                        target_db,
+                        job_id,
+                        stage="swapping",
+                        progress_pct=0.0,
+                        speed="Starting disk swap...",
+                        eta_seconds=None,
+                    )
+                    swap_result = await asyncio.to_thread(
+                        safe_cross_drive_swap,
+                        job_id=job_id,
+                        source_path=src_confined,
+                        work_output_path=work_path,
+                        target_output_path=final_target,
+                        staging_root=cfg.staging_root,
+                        allowed_media_roots=allowed_media_roots,
+                        progress_cb=_on_swap_progress,
+                    )
 
                 # Update video_files path/mtime loop-guard stamp & re-probe swapped file
                 _stamp_video_swapped(

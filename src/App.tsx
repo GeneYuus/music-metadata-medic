@@ -55,6 +55,8 @@ import {MusicAnomalyAuditor} from './pages/MusicAnomalyAuditor';
 import {SettingsIntegrations} from './pages/SettingsIntegrations';
 import {TriageQueue} from './pages/TriageQueue';
 import {VideoHubOverview} from './pages/VideoHubOverview';
+import {VideoQueueToast} from './components/VideoQueueToast';
+import {ScanProgressToast} from './components/ScanProgressToast';
 
 type MusicTabId = 'folders' | 'auditor' | 'discs' | 'triage' | 'apply' | 'aliases';
 
@@ -722,6 +724,10 @@ export default function App() {
           onNotify={notify}
         />
       )}
+      <div className="fixed bottom-4 right-4 left-4 sm:left-auto z-30 flex flex-col-reverse gap-2.5 sm:w-[352px] max-h-[calc(100dvh-2rem)] pointer-events-none">
+        <VideoQueueToast />
+        <ScanProgressToast />
+      </div>
     </FluentNavShell>
   );
 }

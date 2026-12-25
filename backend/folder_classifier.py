@@ -66,7 +66,10 @@ def is_supported_audio_file(path: Path) -> bool:
 
 def extract_disc_number(folder_name: str) -> Optional[int]:
     """Parse canonical 1-based disc number from a disc/CD/plate/side subfolder name."""
+    # MM_QUIRK_PATCH_V1
     cleaned = folder_name.strip()
+    if re.match(r"^bonus(?:\s+disc)?$", cleaned, re.I):
+        return 99
     match = DISC_SUBFOLDER_RE.match(cleaned)
     if not match:
         return None
@@ -88,7 +91,11 @@ def is_box_set_marker(folder_name: str) -> bool:
 
 
 def is_dump_folder_name(folder_name: str) -> bool:
-    return bool(DUMP_CONTAINER_RE.search(folder_name.strip()))
+    # MM_QUIRK_PATCH_V1
+    cleaned = folder_name.strip()
+    if re.match(r"^(?:audio files|stems?|bounces?|artist folders|sb archive|(?:19|20)\d{2}|.*\(stems\).*)$", cleaned, re.I):
+        return True
+    return bool(DUMP_CONTAINER_RE.search(cleaned))
 
 
 def _extract_loose_file_signature(filename: str) -> Optional[str]:
