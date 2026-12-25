@@ -6,14 +6,19 @@ import shutil
 from pathlib import Path
 from typing import Any, Optional
 
-import mutagen
-from mutagen.asf import ASF, ASFUnicodeAttribute
-from mutagen.dsf import DSF
-from mutagen.flac import FLAC
-from mutagen.id3 import ID3, ID3NoHeaderError, TALB, TDRC, TIT2, TPE1, TPE2, TPOS, TRCK
-from mutagen.mp4 import MP4
+try:
+    import mutagen  # type: ignore[import-not-found]
+except ImportError:  # pragma: no cover - stdlib-only environment fallback
+    mutagen = None  # type: ignore[assignment]
 
-from .artwork import inspect_embedded_artwork
+from .music_writer import (
+    TagWriteResult,
+    detect_magic_container,
+    is_appledouble_path,
+    read_audio_tags_snapshot,
+    restore_audio_tags_snapshot,
+    write_audio_tags as _safe_write_audio_tags,
+)
 from .normalizer import (
     build_target_path,
     clean_whitespace,
@@ -148,239 +153,73 @@ def _serialize_raw_tags(file_path: Path) -> dict[str, Any]:
     return raw_dump
 
 
-def snapshot_audio_file(file_path: Path, library_root: str) -> dict[str, Any]:
+def snapshot_audio_file(file_path: Path | str, library_root: str) -> dict[str, Any]:
     """
     Mandatory snapshot-before-write: serialize logical tags, complete raw tag dictionary,
-    file metadata, and artwork inspection into a JSON-ready dict.
+    MusicBrainz identifiers, file metadata, and artwork inspection into a JSON-ready dict.
     """
-    logical = extract_tags_readonly(file_path, library_root=library_root)
-    raw_tags = _serialize_raw_tags(file_path)
-    art = inspect_embedded_artwork(file_path)
-    return {
-        "format": logical["format"],
-        "artist": logical["artist"],
-        "album_artist": logical["album_artist"],
-        "album": logical["album"],
-        "title": logical["title"],
-        "track_no": logical["track_no"],
-        "disc_no": logical["disc_no"],
-        "year": logical["year"],
-        "raw_tags": raw_tags,
-        "artwork": {
+    p = Path(file_path)
+    logical = extract_tags_readonly(p, library_root=library_root)
+    deep_snap = read_audio_tags_snapshot(p)
+    try:
+        from .artwork import inspect_embedded_artwork
+
+        art = inspect_embedded_artwork(p)
+        art_dict = {
             "has_artwork": art.has_artwork,
             "width": art.width,
             "height": art.height,
             "size_bytes": art.size_bytes,
             "mime": art.mime,
-        },
+        }
+    except Exception:
+        art_dict = {
+            "has_artwork": False,
+            "width": None,
+            "height": None,
+            "size_bytes": 0,
+            "mime": None,
+        }
+
+    return {
+        "format": logical["format"],
+        "artist": logical["artist"] if logical["artist"] is not None else deep_snap.get("artist"),
+        "album_artist": (
+            logical["album_artist"]
+            if logical["album_artist"] is not None
+            else deep_snap.get("album_artist")
+        ),
+        "album": logical["album"] if logical["album"] is not None else deep_snap.get("album"),
+        "title": logical["title"] if logical["title"] is not None else deep_snap.get("title"),
+        "track_no": logical["track_no"] if logical["track_no"] is not None else deep_snap.get("track_no"),
+        "disc_no": logical["disc_no"] if logical["disc_no"] is not None else deep_snap.get("disc_no"),
+        "year": logical["year"] if logical["year"] is not None else deep_snap.get("year"),
+        "raw_tags": deep_snap.get("raw_tags") or _serialize_raw_tags(p),
+        "mb_ids": deep_snap.get("mb_ids") or {},
+        "id3_version": deep_snap.get("id3_version"),
+        "header_snapshot_kind": deep_snap.get("header_snapshot_kind"),
+        "header_snapshot_b64": deep_snap.get("header_snapshot_b64"),
+        "payload_sha256": deep_snap.get("payload_sha256"),
+        "artwork": art_dict,
     }
 
 
-def _set_or_del_vorbis(tags: Any, key: str, value: Optional[str]) -> None:
-    # Remove case-variant duplicates first so tags stay uniform
-    for existing_key in list(tags.keys()):
-        if str(existing_key).lower() == key.lower():
-            del tags[existing_key]
-    if value is not None and str(value).strip():
-        tags[key] = [str(value).strip()]
-
-
-def _set_or_del_id3_text(tags: ID3, frame_id: str, frame_cls: Any, value: Optional[str]) -> None:
-    tags.delall(frame_id)
-    if value is not None and str(value).strip():
-        tags.add(frame_cls(encoding=3, text=[str(value).strip()]))
-
-
-def _write_id3_fields(tags: ID3, fields: dict[str, Any]) -> None:
-    if "artist" in fields:
-        _set_or_del_id3_text(tags, "TPE1", TPE1, fields["artist"])
-    if "album_artist" in fields:
-        # Clean legacy TXXX albumartist duplicates so players read canonical TPE2
-        for k in [k for k in list(tags.keys()) if k.lower() in {"txxx:albumartist", "txxx:album_artist"}]:
-            del tags[k]
-        _set_or_del_id3_text(tags, "TPE2", TPE2, fields["album_artist"])
-    if "album" in fields:
-        _set_or_del_id3_text(tags, "TALB", TALB, fields["album"])
-    if "title" in fields:
-        _set_or_del_id3_text(tags, "TIT2", TIT2, fields["title"])
-    if "track_no" in fields:
-        tno = fields["track_no"]
-        _set_or_del_id3_text(tags, "TRCK", TRCK, str(tno) if tno is not None else None)
-    if "disc_no" in fields:
-        dno = fields["disc_no"]
-        _set_or_del_id3_text(tags, "TPOS", TPOS, str(dno) if dno is not None else None)
-    if "year" in fields:
-        yr = fields["year"]
-        tags.delall("TYER")
-        _set_or_del_id3_text(tags, "TDRC", TDRC, str(yr) if yr is not None else None)
-
-
-def write_audio_tags(file_path: Path, fields: dict[str, Any]) -> None:
+def write_audio_tags(
+    file_path: Path | str,
+    fields: dict[str, Any],
+    *,
+    strip_mb_ids: bool = True,
+) -> TagWriteResult:
     """
-    Write normalized metadata tags across FLAC, MP3 (ID3v2.4), M4A/AAC, Ogg, WMA, and DSF (ID3v2).
-    Keys present with `None` values are explicitly removed (enabling exact rollback).
+    Backwards-compatible delegate to `backend.music_writer.write_audio_tags`.
+    Writes ID3v2.3 for MP3, uppercase VorbisComment for FLAC/Ogg, MP4Tags for M4A,
+    coerces Path, skips AppleDouble, guards magic-byte mismatches, and strips stale
+    MusicBrainz IDs when album or album_artist changes.
     """
-    ext = file_path.suffix.lower()
-    if ext not in SUPPORTED_EXTENSIONS:
-        raise ValueError(f"Unsupported audio format for tag writing: {ext}")
-
-    # AAC raw ADTS files may store ID3 tags directly
-    if ext == ".aac":
-        try:
-            id3 = ID3(str(file_path))
-        except ID3NoHeaderError:
-            id3 = ID3()
-        _write_id3_fields(id3, fields)
-        id3.save(str(file_path), v2_version=4)
-        return
-
-    audio = mutagen.File(str(file_path), easy=False)
-    if audio is None:
-        if ext == ".mp3":
-            try:
-                id3 = ID3(str(file_path))
-            except ID3NoHeaderError:
-                id3 = ID3()
-            _write_id3_fields(id3, fields)
-            id3.save(str(file_path), v2_version=4)
-            return
-        raise RuntimeError(f"Mutagen could not open audio file: {file_path}")
-
-    # FLAC
-    if isinstance(audio, FLAC) or ext == ".flac":
-        if audio.tags is None:
-            audio.add_tags()
-        if "artist" in fields:
-            _set_or_del_vorbis(audio.tags, "artist", fields["artist"])
-        if "album_artist" in fields:
-            _set_or_del_vorbis(audio.tags, "album_artist", None)
-            _set_or_del_vorbis(audio.tags, "album artist", None)
-            _set_or_del_vorbis(audio.tags, "albumartist", fields["album_artist"])
-        if "album" in fields:
-            _set_or_del_vorbis(audio.tags, "album", fields["album"])
-        if "title" in fields:
-            _set_or_del_vorbis(audio.tags, "title", fields["title"])
-        if "track_no" in fields:
-            tno = fields["track_no"]
-            _set_or_del_vorbis(audio.tags, "tracknumber", str(tno) if tno is not None else None)
-        if "disc_no" in fields:
-            dno = fields["disc_no"]
-            _set_or_del_vorbis(audio.tags, "discnumber", str(dno) if dno is not None else None)
-        if "year" in fields:
-            yr = fields["year"]
-            _set_or_del_vorbis(audio.tags, "date", str(yr) if yr is not None else None)
-        audio.save()
-        return
-
-    # MP3 / DSF (ID3v2)
-    if ext in {".mp3", ".dsf"} or isinstance(audio, DSF):
-        if audio.tags is None:
-            audio.add_tags()
-        _write_id3_fields(audio.tags, fields)
-        if ext == ".mp3":
-            audio.save(v2_version=4)
-        else:
-            audio.save()
-        return
-
-    # M4A / MP4
-    if isinstance(audio, MP4) or ext == ".m4a":
-        if audio.tags is None:
-            audio.add_tags()
-        text_map = {
-            "artist": "\xa9ART",
-            "album_artist": "aART",
-            "album": "\xa9alb",
-            "title": "\xa9nam",
-        }
-        for logical_key, mp4_key in text_map.items():
-            if logical_key in fields:
-                val = fields[logical_key]
-                if val is not None and str(val).strip():
-                    audio.tags[mp4_key] = [str(val).strip()]
-                elif mp4_key in audio.tags:
-                    del audio.tags[mp4_key]
-        if "year" in fields:
-            yr = fields["year"]
-            if yr is not None:
-                audio.tags["\xa9day"] = [str(yr)]
-            elif "\xa9day" in audio.tags:
-                del audio.tags["\xa9day"]
-        if "track_no" in fields:
-            tno = fields["track_no"]
-            if tno is not None:
-                existing_total = 0
-                if "trkn" in audio.tags and audio.tags["trkn"]:
-                    try:
-                        existing_total = int(audio.tags["trkn"][0][1])
-                    except Exception:
-                        existing_total = 0
-                audio.tags["trkn"] = [(int(tno), existing_total)]
-            elif "trkn" in audio.tags:
-                del audio.tags["trkn"]
-        if "disc_no" in fields:
-            dno = fields["disc_no"]
-            if dno is not None:
-                existing_total = 0
-                if "disk" in audio.tags and audio.tags["disk"]:
-                    try:
-                        existing_total = int(audio.tags["disk"][0][1])
-                    except Exception:
-                        existing_total = 0
-                audio.tags["disk"] = [(int(dno), existing_total)]
-            elif "disk" in audio.tags:
-                del audio.tags["disk"]
-        audio.save()
-        return
-
-    # Ogg
-    if ext == ".ogg":
-        if audio.tags is None:
-            audio.add_tags()
-        if "artist" in fields:
-            _set_or_del_vorbis(audio.tags, "artist", fields["artist"])
-        if "album_artist" in fields:
-            _set_or_del_vorbis(audio.tags, "albumartist", fields["album_artist"])
-        if "album" in fields:
-            _set_or_del_vorbis(audio.tags, "album", fields["album"])
-        if "title" in fields:
-            _set_or_del_vorbis(audio.tags, "title", fields["title"])
-        if "track_no" in fields:
-            tno = fields["track_no"]
-            _set_or_del_vorbis(audio.tags, "tracknumber", str(tno) if tno is not None else None)
-        if "disc_no" in fields:
-            dno = fields["disc_no"]
-            _set_or_del_vorbis(audio.tags, "discnumber", str(dno) if dno is not None else None)
-        if "year" in fields:
-            yr = fields["year"]
-            _set_or_del_vorbis(audio.tags, "date", str(yr) if yr is not None else None)
-        audio.save()
-        return
-
-    # WMA / ASF
-    if isinstance(audio, ASF) or ext == ".wma":
-        if audio.tags is None:
-            audio.add_tags()
-        asf_map = {
-            "artist": "Author",
-            "album_artist": "WM/AlbumArtist",
-            "album": "WM/AlbumTitle",
-            "title": "Title",
-            "track_no": "WM/TrackNumber",
-            "disc_no": "WM/PartOfSet",
-            "year": "WM/Year",
-        }
-        for logical_key, asf_key in asf_map.items():
-            if logical_key in fields:
-                val = fields[logical_key]
-                if val is not None and str(val).strip():
-                    audio.tags[asf_key] = [ASFUnicodeAttribute(str(val).strip())]
-                elif asf_key in audio.tags:
-                    del audio.tags[asf_key]
-        audio.save()
-        return
-
-    raise ValueError(f"No writer handler available for {file_path}")
+    result = _safe_write_audio_tags(file_path, fields, strip_mb_ids=strip_mb_ids)
+    if result.status == "error":
+        raise RuntimeError(result.error or f"Failed writing tags for {file_path}")
+    return result
 
 
 def compute_safe_canonical_path(

@@ -172,7 +172,7 @@ export function registerPass3Routes(
     const startedAt = new Date().toISOString();
     const items: RollbackItemRecord[] = [];
     const seenPaths = new Set<string>();
-    const relocateFiles = body.relocate_files !== false;
+    const relocateFiles = Boolean(body.relocate_files);
     let succeeded = 0;
     let failed = 0;
 

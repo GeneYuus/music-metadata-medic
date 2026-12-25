@@ -1,11 +1,11 @@
 <svg
   xmlns="http://www.w3.org/2000/svg"
-  viewBox="0 0 64 24"
-  width="64"
+  viewBox="0 0 46 24"
+  width="46"
   height="24"
   fill="none"
   role="img"
-  aria-label="MMM monogram"
+  aria-label="MM — Media Medic monogram"
 >
   <g
     stroke="currentColor"
@@ -14,11 +14,8 @@
     stroke-linejoin="miter"
     stroke-miterlimit="4"
   >
-    <!-- Four shared architectural vertical spines -->
-    <path d="M5 3V21M23 3V21M41 3V21M59 3V21" />
-    <!-- Three fused M valleys forming a continuous waveform ligature -->
+    <path d="M5 3V21M23 3V21M41 3V21" />
     <path d="M5 4.4L14 16.2L23 4.4" />
     <path d="M23 4.4L32 16.2L41 4.4" />
-    <path d="M41 4.4L50 16.2L59 4.4" />
   </g>
 </svg>

@@ -110,7 +110,7 @@ export function ExecuteBatch({
 
   const [optimizeArtwork, setOptimizeArtwork] = useState(true);
   const [mirrorControl4, setMirrorControl4] = useState(false);
-  const [relocateFiles, setRelocateFiles] = useState(true);
+  const [relocateFiles, setRelocateFiles] = useState(false);
 
   const [executing, setExecuting] = useState(false);
   const [lastBatch, setLastBatch] = useState<ExecutionBatchRecord | null>(null);

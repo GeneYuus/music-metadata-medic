@@ -7,12 +7,17 @@ import sqlite3
 from collections import defaultdict
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any, Iterable, Optional
+from typing import TYPE_CHECKING, Any, Iterable, Optional
 
-import mutagen
+try:
+    import mutagen  # type: ignore[import-not-found]
+except ImportError:  # pragma: no cover - fallback for stdlib-only test environments
+    mutagen = None  # type: ignore[assignment]
 
 from .db import db_session, init_db
-from .models import MountStatus
+
+if TYPE_CHECKING:
+    from .models import MountStatus
 
 SUPPORTED_EXTENSIONS: frozenset[str] = frozenset(
     {".flac", ".mp3", ".m4a", ".aac", ".ogg", ".wma", ".dsf"}
@@ -78,6 +83,8 @@ def _check_dir_writable(path_obj: Path) -> bool:
 
 
 def get_mount_statuses(roots: Optional[list[tuple[str, Path]]] = None) -> list[MountStatus]:
+    from .models import MountStatus
+
     resolved_roots = roots if roots is not None else parse_configured_roots()
     statuses: list[MountStatus] = []
     for label, path_obj in resolved_roots:
@@ -186,10 +193,35 @@ def extract_tags_readonly(file_path: Path, library_root: str) -> dict[str, Any]:
     year: Optional[int] = None
     bitrate: Optional[int] = None
 
+    header_error: Optional[str] = None
     try:
-        audio = mutagen.File(str(file_path), easy=False)
-    except Exception:
-        audio = None
+        with file_path.open("rb") as fh:
+            magic = fh.read(16)
+    except OSError as exc:
+        magic = b""
+        header_error = f"Unable to read file header: {exc}"
+
+    if header_error is None and ext == ".mp3" and len(magic) >= 8 and magic[4:8] == b"ftyp":
+        header_error = "M4A-as-MP3: ISO BMFF 'ftyp' container header inside .mp3 file"
+
+    audio = None
+    if mutagen is not None:
+        try:
+            audio = mutagen.File(str(file_path), easy=False)
+        except Exception as exc:
+            audio = None
+            if header_error is None:
+                header_error = str(exc) or exc.__class__.__name__
+
+        if audio is None and header_error is None:
+            header_error = "Unable to open audio header via mutagen (can't sync to MPEG frame or corrupt container)"
+        elif audio is not None and header_error is None and ext == ".mp3" and audio.__class__.__name__ == "MP4":
+            header_error = "M4A-as-MP3: MP4/M4A stream disguised with .mp3 extension"
+    elif header_error is None and ext == ".mp3":
+        has_id3 = magic.startswith(b"ID3")
+        has_sync = len(magic) >= 2 and magic[0] == 0xFF and (magic[1] & 0xE0) == 0xE0
+        if not (has_id3 or has_sync):
+            header_error = "Unable to open audio header (can't sync to MPEG frame or corrupt container)"
 
     if audio is not None:
         info = getattr(audio, "info", None)
@@ -258,6 +290,7 @@ def extract_tags_readonly(file_path: Path, library_root: str) -> dict[str, Any]:
         "bitrate": bitrate,
         "mtime": float(stat.st_mtime),
         "file_size": int(stat.st_size),
+        "header_error": header_error,
     }
 
 
@@ -445,6 +478,8 @@ def run_audit_detectors(conn: sqlite3.Connection, scan_run_id: int) -> None:
 
 
 def _discover_audio_files(roots: list[tuple[str, Path]]) -> list[tuple[str, Path]]:
+    from .folder_classifier import is_appledouble_or_junk
+
     discovered: list[tuple[str, Path]] = []
     for label, root_path in roots:
         if not root_path.exists() or not root_path.is_dir():
@@ -453,6 +488,8 @@ def _discover_audio_files(roots: list[tuple[str, Path]]) -> list[tuple[str, Path
         for dirpath, _dirnames, filenames in os.walk(root_resolved, followlinks=False):
             current_dir = Path(dirpath)
             for fname in sorted(filenames):
+                if is_appledouble_or_junk(fname):
+                    continue
                 candidate = current_dir / fname
                 if candidate.suffix.lower() not in SUPPORTED_EXTENSIONS:
                     continue

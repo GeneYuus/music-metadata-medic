@@ -6,26 +6,25 @@
   fill="none"
 >
   <style>
-    .mmm-mark {
+    .mm-mark {
       color: #000000;
     }
     @media (prefers-color-scheme: dark) {
-      .mmm-mark {
+      .mm-mark {
         color: #ffffff;
       }
     }
   </style>
   <g
-    class="mmm-mark"
+    class="mm-mark"
     stroke="currentColor"
-    stroke-width="2.5"
+    stroke-width="2.6"
     stroke-linecap="butt"
     stroke-linejoin="miter"
     stroke-miterlimit="4"
   >
-    <path d="M3 10V26M13 10V26M23 10V26M33 10V26" />
-    <path d="M3 11.2L8 21.8L13 11.2" />
-    <path d="M13 11.2L18 21.8L23 11.2" />
-    <path d="M23 11.2L28 21.8L33 11.2" />
+    <path d="M5 9V27M18 9V27M31 9V27" />
+    <path d="M5 10.4L11.5 21.8L18 10.4" />
+    <path d="M18 10.4L24.5 21.8L31 10.4" />
   </g>
 </svg>

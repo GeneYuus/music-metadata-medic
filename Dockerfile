@@ -1,4 +1,4 @@
-# Stage 1: Build React + Vite + Tailwind v4 static bundle
+# Stage 1: Build React + Vite + Tailwind v4 static bundle for MM — Media Medic
 FROM node:22-bookworm-slim AS frontend-builder
 
 WORKDIR /app
@@ -12,18 +12,37 @@ COPY public ./public
 
 RUN npm run build
 
-# Stage 2: Python 3.12 FastAPI read-only music auditor runtime
+# Stage 2: Python 3.12 FastAPI + FFmpeg multi-media runtime for MM — Media Medic
 FROM python:3.12-slim-bookworm AS runtime
+
+LABEL org.opencontainers.image.title="MM — Media Medic" \
+      org.opencontainers.image.description="Local media organization, Folder Sovereignty music auditor, and Roku video hub for Jellyfin, Control4, Radarr, and Sonarr." \
+      com.mediamedic.app="Media Medic" \
+      com.mediamedic.short_name="MM"
 
 ENV PYTHONUNBUFFERED=1 \
     PYTHONDONTWRITEBYTECODE=1 \
     TZ=America/New_York \
-    MUSIC_CURATOR_DB_PATH=/data/music_curator.db \
-    MUSIC_CURATOR_STATIC_DIR=/app/static \
-    MUSIC_CURATOR_ROOTS=jellyfin=/music/jellyfin,control4=/music/control4
+    APP_NAME="Media Medic" \
+    APP_SHORT="MM" \
+    MEDIA_MEDIC_DB_PATH=/data/media_medic.db \
+    MEDIA_MEDIC_STATIC_DIR=/app/static \
+    MUSIC_ROOT=/media/music \
+    MOVIES_ROOT=/media/movies \
+    TV_ROOT=/media/tv \
+    STAGING_ROOT=/staging \
+    JELLYFIN_URL=http://jellyfin:8096 \
+    JELLYFIN_MUSIC_LIB_ID=7e64e319657a9516ec78490da03edccb \
+    RADARR_URL=http://radarr:7878 \
+    SONARR_URL=http://sonarr:8989 \
+    ARR_AUTO_REMUX_ON_IMPORT=false \
+    RELOCATE_FILES_DEFAULT=false \
+    EXTERNAL_ENRICHMENT_DEFAULT=false \
+    MIN_FREE_SPACE_MULTIPLIER=1.15
 
+# Install ffmpeg + ffprobe (AAC/AC3/EAC3/DTS/TrueHD/Opus decode & AC3/EAC3/AAC/H.264/HEVC encode), curl, tzdata
 RUN apt-get update \
-    && apt-get install -y --no-install-recommends curl tzdata \
+    && apt-get install -y --no-install-recommends ffmpeg curl tzdata \
     && rm -rf /var/lib/apt/lists/*
 
 WORKDIR /app
@@ -34,7 +53,7 @@ RUN pip install --no-cache-dir -r ./backend/requirements.txt
 COPY backend ./backend
 COPY --from=frontend-builder /app/dist ./static
 
-RUN mkdir -p /data /data/rollback_art
+RUN mkdir -p /data /data/rollback_art /staging /media/music /media/movies /media/tv
 
 EXPOSE 3090
 

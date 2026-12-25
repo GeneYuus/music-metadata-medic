@@ -85,15 +85,17 @@ def test_compose_snippet_strictly_readonly_and_tugtainer_safe():
     compose_path = PROJECT_ROOT / "docker-compose.snippet.yml"
     content = compose_path.read_text(encoding="utf-8")
 
-    # Strictly read-only mounts and forward slashes
-    assert "D:/Jellymedia/Music:/music/jellyfin:ro" in content
-    assert "D:/Control4/Music-FLAC:/music/control4:ro" in content
-    assert ":rw" not in content
+    # Unified MM forward-slash mounts (Tugtainer safe)
+    assert "D:/Jellymedia/Music:/media/music:rw" in content
+    assert "D:/Jellymedia/Movies:/media/movies:rw" in content
+    assert "D:/Jellymedia/TV:/media/tv:rw" in content
+    assert "C:/Temp/media-medic:/staging:rw" in content
     assert "D:\\" not in content
 
     # Container invariants
+    assert "media-medic:" in content
     assert '"3090:3090"' in content
-    assert "music_curator_data:/data" in content
+    assert "media_medic_data:/data" in content
     assert 'dev.quenary.tugtainer.protected: "true"' in content
     assert "America/New_York" in content
     assert "curl -fsS http://127.0.0.1:3090/api/health" in content

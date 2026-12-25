@@ -567,7 +567,7 @@ export function TriageQueue({
               No scanned library tracks indexed yet
             </p>
             <p className="mx-auto max-w-md text-[13px] text-muted-foreground">
-              Run a read-only library scan first so music-curator can analyze
+              Run a read-only library scan first so Media Medic can analyze
               your tags and generate normalization proposals.
             </p>
           </div>

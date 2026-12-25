@@ -1,25 +1,55 @@
-# Snippet for D:/Jellyserve/docker-compose.yml (Pass 1 — Strictly Read-Only)
+# Snippet for D:/Jellyserve/docker-compose.yml (MM — Media Medic, Pass 1)
 # All Windows bind mounts use forward slashes to prevent Tugtainer parsing errors.
+# Connects to the shared Jellyserve Docker network so jellyfin:8096, radarr:7878, and sonarr:8989 resolve directly.
 
 services:
-  music-curator:
+  media-medic:
     build:
-      context: ./music-curator/src
+      context: ./media-medic/src
       dockerfile: Dockerfile
-    container_name: music-curator
+    container_name: media-medic
     restart: unless-stopped
     ports:
       - "3090:3090"
     environment:
       TZ: America/New_York
-      MUSIC_CURATOR_DB_PATH: /data/music_curator.db
-      MUSIC_CURATOR_ROOTS: jellyfin=/music/jellyfin,control4=/music/control4
+      APP_NAME: "Media Medic"
+      APP_SHORT: "MM"
+      MEDIA_MEDIC_DB_PATH: /data/media_medic.db
+      MUSIC_ROOT: /media/music
+      MOVIES_ROOT: /media/movies
+      TV_ROOT: /media/tv
+      STAGING_ROOT: /staging
+      JELLYFIN_URL: ${JELLYFIN_URL:-http://jellyfin:8096}
+      JELLYFIN_API_KEY: ${JELLYFIN_API_KEY:-}
+      JELLYFIN_MUSIC_LIB_ID: ${JELLYFIN_MUSIC_LIB_ID:-7e64e319657a9516ec78490da03edccb}
+      RADARR_URL: ${RADARR_URL:-http://radarr:7878}
+      RADARR_API_KEY: ${RADARR_API_KEY:-}
+      SONARR_URL: ${SONARR_URL:-http://sonarr:8989}
+      SONARR_API_KEY: ${SONARR_API_KEY:-}
+      ARR_WEBHOOK_SECRET: ${ARR_WEBHOOK_SECRET:-}
+      ARR_PATH_MAPS: ${ARR_PATH_MAPS:-/movies=/media/movies,/data/media/movies=/media/movies,/tv=/media/tv,/data/media/tv=/media/tv}
+      FOREIGN_DEFAULT_AUDIO: ${FOREIGN_DEFAULT_AUDIO:-original}
+      KEEP_LOSSLESS_AUDIO_DEFAULT: ${KEEP_LOSSLESS_AUDIO_DEFAULT:-false}
+      ARR_AUTO_REMUX_ON_IMPORT: "false"
+      RELOCATE_FILES_DEFAULT: "false"
+      EXTERNAL_ENRICHMENT_DEFAULT: "false"
+      MIN_FREE_SPACE_MULTIPLIER: "1.15"
+      ALWAYS_USE_STAGING: ${ALWAYS_USE_STAGING:-true}
+      STAGING_SPACE_MULTIPLIER: ${STAGING_SPACE_MULTIPLIER:-2.1}
+      VIDEO_MAX_CONCURRENCY: ${VIDEO_MAX_CONCURRENCY:-1}
+      VIDEO_TRANSCODE_HW_ACCEL: ${VIDEO_TRANSCODE_HW_ACCEL:-cpu}
     volumes:
-      - music_curator_data:/data
-      - D:/Jellymedia/Music:/music/jellyfin:ro
-      - D:/Control4/Music-FLAC:/music/control4:ro
+      - media_medic_data:/data
+      - D:/Jellymedia/Music:/media/music:rw
+      - D:/Jellymedia/Music:/music/jellyfin:rw
+      - D:/Jellymedia/Movies:/media/movies:rw
+      - D:/Jellymedia/TV:/media/tv:rw
+      - C:/Temp/media-medic:/staging:rw
     labels:
       dev.quenary.tugtainer.protected: "true"
+      com.mediamedic.app: "MM — Media Medic"
+      com.mediamedic.short_name: "MM"
     healthcheck:
       test: ["CMD-SHELL", "curl -fsS http://127.0.0.1:3090/api/health || exit 1"]
       interval: 30s
@@ -28,4 +58,4 @@ services:
       start_period: 15s
 
 volumes:
-  music_curator_data:
+  media_medic_data:

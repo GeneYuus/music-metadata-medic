@@ -536,4 +536,337 @@ export function triggerJellyfinSync(): Promise<JellyfinSyncResponse> {
   });
 }
 
+// ---------------------------------------------------------------------------
+// MM Pass 1 API — System Info, Storage Preflight & Music Folder Sovereignty
+// ---------------------------------------------------------------------------
+
+export type FolderRole =
+  | 'ROOT_CONTAINER'
+  | 'ARTIST_CONTAINER'
+  | 'BOX_SET_ROOT'
+  | 'DISC_SUBFOLDER'
+  | 'ALBUM_ROOT'
+  | 'DUMP_OR_SINGLES_CONTAINER';
+
+export type FolderRoleFilter = 'ALL' | FolderRole;
+
+export interface RootSpaceInfo {
+  path: string;
+  exists: boolean;
+  readable: boolean;
+  writable: boolean;
+  free_space_gb: number | null;
+  total_space_gb: number | null;
+}
+
+export interface BinaryInfo {
+  available: boolean;
+  path: string | null;
+}
+
+export interface IntegrationStatusInfo {
+  configured: boolean;
+  reachable: boolean;
+  url_host: string | null;
+  music_library_id?: string | null;
+  status: 'connected' | 'unreachable' | 'unconfigured';
+  detail: string | null;
+}
+
+export interface SystemInfoResponse {
+  app_name: string;
+  short_name: string;
+  version: string;
+  roots: {
+    music: RootSpaceInfo;
+    movies: RootSpaceInfo;
+    tv: RootSpaceInfo;
+    staging: RootSpaceInfo;
+  };
+  free_space_gb: {
+    music: number | null;
+    movies: number | null;
+    tv: number | null;
+    staging: number | null;
+  };
+  defaults: {
+    relocate_files: boolean;
+    external_enrichment: boolean;
+    arr_auto_remux_on_import: boolean;
+    min_free_space_multiplier: number;
+  };
+  binaries: {
+    ffmpeg: BinaryInfo;
+    ffprobe: BinaryInfo;
+  };
+  integrations: {
+    jellyfin: IntegrationStatusInfo;
+    radarr: IntegrationStatusInfo;
+    sonarr: IntegrationStatusInfo;
+  };
+}
+
+export interface MusicFolderRecord {
+  id: number;
+  rel_path: string;
+  abs_path: string;
+  folder_name: string;
+  parent_rel_path: string | null;
+  cluster_root_rel_path: string | null;
+  role: FolderRole;
+  parsed_artist: string | null;
+  parsed_album: string | null;
+  parsed_year: number | null;
+  catalog_id: string | null;
+  disc_no: number | null;
+  direct_track_count: number;
+  total_track_count: number;
+  disc_count: number;
+  appledouble_count: number;
+  cohesion_status: string;
+  cohesion_notes: string[];
+  scanned_at: string;
+}
+
+export interface MusicScanResponse {
+  status: 'completed';
+  music_root: string;
+  root_exists: boolean;
+  folders_scanned: number;
+  tracks_indexed: number;
+  appledouble_ignored: number;
+  role_counts: Record<string, number>;
+  scanned_at: string;
+}
+
+export interface MusicFoldersResponse {
+  items: MusicFolderRecord[];
+  total: number;
+  role_filter: string;
+  query: string;
+  role_counts: Record<string, number>;
+}
+
+export function fetchSystemInfo(): Promise<SystemInfoResponse> {
+  return fetchJson<SystemInfoResponse>('/api/system/info');
+}
+
+export function triggerMusicSovereigntyScan(): Promise<MusicScanResponse> {
+  return fetchJson<MusicScanResponse>('/api/music/scan', {method: 'POST'});
+}
+
+export function fetchMusicFolders(
+  role: FolderRoleFilter = 'ALL',
+  query = '',
+): Promise<MusicFoldersResponse> {
+  const params = new URLSearchParams();
+  if (role && role !== 'ALL') params.set('role', role);
+  if (query.trim()) params.set('q', query.trim());
+  const qs = params.toString();
+  return fetchJson<MusicFoldersResponse>(
+    qs ? `/api/music/folders?${qs}` : '/api/music/folders',
+  );
+}
+
+// ---------------------------------------------------------------------------
+// MM Pass 2 API — Music Anomaly Auditor & Disc/Box-Set Normalization
+// ---------------------------------------------------------------------------
+
+export type DetectorCode =
+  | 'SINGLE_ARTIST_AA_MISMATCH'
+  | 'SPLIT_SINGLE_MISATTRIBUTION'
+  | 'CATALOG_OR_DATE_IN_AA'
+  | 'MULTI_ARTIST_NON_VA_SPLIT'
+  | 'SHATTERED_BOX_SET'
+  | 'CROSS_FOLDER_ALBUM_SPLIT'
+  | 'APPLEDOUBLE_OR_CORRUPT'
+  | 'FOLDER_VS_TAG_DRIFT';
+
+export type DetectorCodeFilter = 'ALL' | DetectorCode;
+export type AuditSeverity = 'HIGH' | 'MEDIUM' | 'LOW';
+export type AuditSeverityFilter = 'ALL' | AuditSeverity;
+export type AuditFindingStatus = 'open' | 'dismissed' | 'resolved';
+export type AuditFindingStatusFilter = 'open' | 'dismissed' | 'all';
+export type DiscResolutionMode = 'TAG_ONLY' | 'MATERIALIZE_DISCS';
+
+export interface MusicAuditRunResponse {
+  status: 'completed';
+  audited_at: string;
+  elapsed_ms: number;
+  total_open: number;
+  total_dismissed: number;
+  total_detected: number;
+  by_code: Record<string, number>;
+  by_severity: Record<string, number>;
+}
+
+export interface MusicAuditFindingRecord {
+  id: number;
+  fingerprint: string | null;
+  folder_id: number | null;
+  track_id: number | null;
+  folder_rel_path: string | null;
+  detector_code: DetectorCode;
+  severity: AuditSeverity;
+  status: AuditFindingStatus;
+  summary: string;
+  details: Record<string, unknown>;
+  proposed_diff: Record<string, unknown>;
+  created_at: string;
+  resolved_at: string | null;
+  dismissed_reason: string | null;
+  dismissed_at: string | null;
+}
+
+export interface MusicAuditFindingsResponse {
+  items: MusicAuditFindingRecord[];
+  total: number;
+  page: number;
+  page_size: number;
+  total_pages: number;
+  filters: {
+    code: string;
+    severity: string;
+    status: string;
+    q: string;
+  };
+  counts: {
+    by_code: Record<string, number>;
+    by_severity: Record<string, number>;
+    by_status: Record<string, number>;
+  };
+}
+
+export interface SubfolderRenameRecord {
+  folder_id: number | null;
+  current_rel_path: string;
+  proposed_rel_path: string;
+  current_name: string;
+  canonical_name: string;
+  disc_no: number;
+  status: 'READY' | 'COLLISION';
+  warning: string | null;
+}
+
+export interface TrackNormalizationRecord {
+  track_id: number | null;
+  current_path: string;
+  proposed_path: string;
+  filename: string;
+  current_disc_no: number | null;
+  proposed_disc_no: number | null;
+  proposed_disc_total: number | null;
+  current_track_no: number | null;
+  proposed_track_no: number | null;
+  current_year: number | null;
+  proposed_year: number | null;
+  current_album: string | null;
+  proposed_album: string | null;
+  current_album_artist: string | null;
+  proposed_album_artist: string | null;
+  move_required: boolean;
+  status: 'READY' | 'COLLISION';
+  warning: string | null;
+  changed_fields: string[];
+}
+
+export interface DuplicateDiscTrackRecord {
+  disc_no: number;
+  track_no: number;
+  track_paths: string[];
+}
+
+export interface ClusterNormalizationRecord {
+  cluster_folder_id: number | null;
+  cluster_rel_path: string;
+  cluster_abs_path: string;
+  role: string;
+  mode: DiscResolutionMode;
+  is_flat_multi_disc: boolean;
+  disc_total: number;
+  unified_album: string | null;
+  unified_album_artist: string | null;
+  unified_year: number | null;
+  distinct_years_found: number[];
+  year_source: string | null;
+  subfolder_renames: SubfolderRenameRecord[];
+  track_ops: TrackNormalizationRecord[];
+  duplicate_pairs: DuplicateDiscTrackRecord[];
+  collisions: string[];
+  empty_legacy_folders_to_remove: string[];
+  needs_action: boolean;
+}
+
+export interface DiscNormalizationPreviewResponse {
+  summary: {
+    mode: DiscResolutionMode;
+    relocate_files: boolean;
+    clusters_analyzed: number;
+    actionable_clusters: number;
+    legacy_disc_renames: number;
+    flat_multi_disc_clusters: number;
+    duplicate_pair_clusters: number;
+    year_divergence_clusters: number;
+    collision_warnings: number;
+  };
+  items: ClusterNormalizationRecord[];
+  total: number;
+}
+
+export function runMusicAudit(): Promise<MusicAuditRunResponse> {
+  return fetchJson<MusicAuditRunResponse>('/api/music/audit/run', {method: 'POST'});
+}
+
+export function fetchMusicAuditFindings(options: {
+  code?: DetectorCodeFilter;
+  severity?: AuditSeverityFilter;
+  status?: AuditFindingStatusFilter;
+  q?: string;
+  page?: number;
+  pageSize?: number;
+} = {}): Promise<MusicAuditFindingsResponse> {
+  const params = new URLSearchParams();
+  if (options.code && options.code !== 'ALL') params.set('code', options.code);
+  if (options.severity && options.severity !== 'ALL') params.set('severity', options.severity);
+  params.set('status', options.status || 'open');
+  if (options.q?.trim()) params.set('q', options.q.trim());
+  params.set('page', String(options.page || 1));
+  params.set('page_size', String(options.pageSize || 50));
+  return fetchJson<MusicAuditFindingsResponse>(`/api/music/audit/findings?${params.toString()}`);
+}
+
+export function dismissMusicAuditFinding(
+  findingId: number,
+  reason?: string,
+): Promise<MusicAuditFindingRecord> {
+  return fetchJson<MusicAuditFindingRecord>(`/api/music/audit/findings/${findingId}/dismiss`, {
+    method: 'POST',
+    headers: {'Content-Type': 'application/json'},
+    body: JSON.stringify(reason ? {reason} : {}),
+  });
+}
+
+export function reopenMusicAuditFinding(
+  findingId: number,
+): Promise<MusicAuditFindingRecord> {
+  return fetchJson<MusicAuditFindingRecord>(`/api/music/audit/findings/${findingId}/reopen`, {
+    method: 'POST',
+  });
+}
+
+export function fetchDiscNormalizationPreview(
+  mode: DiscResolutionMode = 'TAG_ONLY',
+  onlyActionable = true,
+): Promise<DiscNormalizationPreviewResponse> {
+  const params = new URLSearchParams({
+    mode,
+    only_actionable: onlyActionable ? 'true' : 'false',
+  });
+  return fetchJson<DiscNormalizationPreviewResponse>(
+    `/api/music/disc-normalization/preview?${params.toString()}`,
+  );
+}
+
+
+
 

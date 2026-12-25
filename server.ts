@@ -3,6 +3,11 @@ import fs from 'node:fs';
 import fsp from 'node:fs/promises';
 import path from 'node:path';
 import {fileURLToPath} from 'node:url';
+import {registerMmPass1Routes} from './server-mm-pass1';
+import {registerMmPass2Routes} from './server-mm-pass2';
+import {registerMmPass3Routes} from './server-mm-pass3';
+import {registerMmPass4Routes} from './server-mm-pass4';
+import {registerMmPass5Routes} from './server-mm-pass5';
 import {registerPass2Routes} from './server-pass2';
 import {registerPass3Routes} from './server-pass3';
 
@@ -261,6 +266,13 @@ async function walkReadOnly(
       if (entry.isDirectory()) {
         stack.push(fullPath);
       } else if (entry.isFile()) {
+        if (
+          entry.name.startsWith('._') ||
+          entry.name.toLowerCase() === '.ds_store' ||
+          entry.name.toLowerCase() === 'thumbs.db'
+        ) {
+          continue;
+        }
         const ext = path.extname(entry.name).toLowerCase();
         if (SUPPORTED_EXTENSIONS.has(ext)) {
           results.push({label, filePath: fullPath});
@@ -582,13 +594,18 @@ async function startServer(): Promise<void> {
     const mounts = getMountStatuses();
     res.json({
       status: 'ok',
-      service: 'music-curator',
-      pass_stage: 'pass-3',
+      service: 'media-medic',
+      app_name: process.env.APP_NAME || 'Media Medic',
+      short_name: process.env.APP_SHORT || 'MM',
+      pass_stage: 'mm-pass-1',
       mode: mounts.some((m) => m.writable) ? 'read-write' : 'read-only',
       db_mode: 'wal',
       mounts,
     });
   });
+
+  const mmPass1State = registerMmPass1Routes(app);
+  registerMmPass2Routes(app, mmPass1State);
 
   app.post('/api/scan', (_req, res) => {
     if (latestScanRun.status === 'running') {
@@ -703,6 +720,9 @@ async function startServer(): Promise<void> {
       ),
   );
 
+  registerMmPass3Routes(app, mmPass1State, pass2Store, getMountStatuses);
+  const pass4Store = registerMmPass4Routes(app);
+  registerMmPass5Routes(app, pass4Store);
   registerPass3Routes(app, pass2Store, getMountStatuses);
 
   const isProd = process.env.NODE_ENV === 'production';
@@ -727,7 +747,7 @@ async function startServer(): Promise<void> {
 
   const port = Number(process.env.PORT || 3000);
   app.listen(port, '0.0.0.0', () => {
-    console.log(`music-curator preview server listening on http://0.0.0.0:${port}`);
+    console.log(`MM — Media Medic preview server listening on http://0.0.0.0:${port}`);
   });
 }
 

@@ -2,38 +2,40 @@ import {RefreshCw} from 'lucide-react';
 import type {ScanRunStatus} from '../lib/api';
 import {THEME_MODES, type ResolvedTheme, type ThemeMode} from '../lib/tokens';
 import {cn} from '../lib/utils';
-import {MmmLogo} from './MmmLogo';
+import {MmLogo} from './MmLogo';
 
-export type ArchiveView = 'audit' | 'triage' | 'apply' | 'history' | 'aliases';
+export type AppSection = 'music' | 'video';
+export type MusicView = 'folders' | 'audit' | 'triage' | 'apply' | 'history' | 'aliases';
+export type ArchiveView = MusicView;
 
 interface TopBarProps {
-  activeView: ArchiveView;
-  onViewChange: (view: ArchiveView) => void;
-  pendingProposalsCount?: number;
-  readyToApplyCount?: number;
-  mountMode?: 'read-only' | 'read-write';
+  activeSection: AppSection;
+  onSectionChange: (section: AppSection) => void;
   themeMode: ThemeMode;
   resolvedTheme: ResolvedTheme;
   onThemeChange: (mode: ThemeMode) => void;
   scanStatus: ScanRunStatus | null;
-  onTriggerScan: () => void;
+  musicScanning: boolean;
+  systemRefreshing: boolean;
+  onTriggerMusicScan: () => void;
+  onRefreshSystemInfo: () => void;
 }
 
 export function TopBar({
-  activeView,
-  onViewChange,
-  pendingProposalsCount = 0,
-  readyToApplyCount = 0,
-  mountMode = 'read-only',
+  activeSection,
+  onSectionChange,
   themeMode,
   resolvedTheme,
   onThemeChange,
   scanStatus,
-  onTriggerScan,
+  musicScanning,
+  systemRefreshing,
+  onTriggerMusicScan,
+  onRefreshSystemInfo,
 }: TopBarProps) {
-  const isScanning = scanStatus?.status === 'running';
+  const isScanning = musicScanning || scanStatus?.status === 'running';
   const progressPct =
-    isScanning && scanStatus && scanStatus.total_files > 0
+    scanStatus?.status === 'running' && scanStatus.total_files > 0
       ? Math.min(
           100,
           Math.round((scanStatus.scanned_files / scanStatus.total_files) * 100),
@@ -43,103 +45,51 @@ export function TopBar({
   return (
     <header className="sticky top-0 z-30 border-b border-border-side bg-background">
       <div className="archival-rail flex h-[56px] items-center justify-between gap-4 sm:gap-8">
-        {/* Zone 1: Pure typographic merged MMM monogram */}
+        {/* Zone 1: Pure fused MM architectural monogram */}
         <a
           href="#top"
-          aria-label="Music Metadata Medic — back to top"
-          title="Music Metadata Medic"
+          aria-label="MM — Media Medic — back to top"
+          title="MM — Media Medic"
           onClick={(e) => {
             e.preventDefault();
             window.scrollTo({top: 0, behavior: 'auto'});
           }}
           className="inline-flex h-9 items-center text-foreground transition-opacity hover:opacity-75 whitespace-nowrap shrink-0"
         >
-          <MmmLogo variant="mark" size={22} />
+          <MmLogo variant="mark" size={22} />
         </a>
 
-        {/* Zone 2: 5 concise single-line archival nav links + quiet palette selector */}
+        {/* Zone 2: Clean top-level separation between Music and Movies & TV */}
         <nav
-          aria-label="Primary navigation"
-          className="flex min-w-0 items-center gap-4 sm:gap-6 overflow-x-auto"
+          aria-label="Primary sections"
+          className="flex min-w-0 items-center gap-5 sm:gap-7 overflow-x-auto"
         >
           <button
             type="button"
-            onClick={() => onViewChange('audit')}
-            aria-current={activeView === 'audit' ? 'page' : undefined}
+            onClick={() => onSectionChange('music')}
+            aria-current={activeSection === 'music' ? 'page' : undefined}
             className={cn(
               'archival-tab-transition py-1 text-[13px] whitespace-nowrap shrink-0 border-b cursor-pointer',
-              activeView === 'audit'
+              activeSection === 'music'
                 ? 'border-foreground font-medium text-foreground'
                 : 'border-transparent text-muted-foreground hover:text-foreground',
             )}
           >
-            Audit
+            Music
           </button>
 
           <button
             type="button"
-            onClick={() => onViewChange('triage')}
-            aria-current={activeView === 'triage' ? 'page' : undefined}
-            className={cn(
-              'archival-tab-transition inline-flex items-baseline gap-1.5 py-1 text-[13px] whitespace-nowrap shrink-0 border-b cursor-pointer',
-              activeView === 'triage'
-                ? 'border-foreground font-medium text-foreground'
-                : 'border-transparent text-muted-foreground hover:text-foreground',
-            )}
-          >
-            <span>Triage</span>
-            {pendingProposalsCount > 0 && (
-              <span className="font-mono text-[12px] tabular-nums text-muted-foreground">
-                {pendingProposalsCount}
-              </span>
-            )}
-          </button>
-
-          <button
-            type="button"
-            onClick={() => onViewChange('apply')}
-            aria-current={activeView === 'apply' ? 'page' : undefined}
-            className={cn(
-              'archival-tab-transition inline-flex items-baseline gap-1.5 py-1 text-[13px] whitespace-nowrap shrink-0 border-b cursor-pointer',
-              activeView === 'apply'
-                ? 'border-foreground font-medium text-foreground'
-                : 'border-transparent text-muted-foreground hover:text-foreground',
-            )}
-          >
-            <span>Apply</span>
-            {readyToApplyCount > 0 && (
-              <span className="font-mono text-[12px] tabular-nums text-muted-foreground">
-                {readyToApplyCount}
-              </span>
-            )}
-          </button>
-
-          <button
-            type="button"
-            onClick={() => onViewChange('history')}
-            aria-current={activeView === 'history' ? 'page' : undefined}
+            onClick={() => onSectionChange('video')}
+            aria-current={activeSection === 'video' ? 'page' : undefined}
             className={cn(
               'archival-tab-transition py-1 text-[13px] whitespace-nowrap shrink-0 border-b cursor-pointer',
-              activeView === 'history'
+              activeSection === 'video'
                 ? 'border-foreground font-medium text-foreground'
                 : 'border-transparent text-muted-foreground hover:text-foreground',
             )}
           >
-            History
-          </button>
-
-          <button
-            type="button"
-            onClick={() => onViewChange('aliases')}
-            aria-current={activeView === 'aliases' ? 'page' : undefined}
-            className={cn(
-              'archival-tab-transition py-1 text-[13px] whitespace-nowrap shrink-0 border-b cursor-pointer',
-              activeView === 'aliases'
-                ? 'border-foreground font-medium text-foreground'
-                : 'border-transparent text-muted-foreground hover:text-foreground',
-            )}
-          >
-            Aliases
+            Movies &amp; TV
           </button>
 
           <span
@@ -170,38 +120,57 @@ export function TopBar({
           </label>
         </nav>
 
-        {/* Zone 3: Single primary action */}
+        {/* Zone 3: Single contextual primary action */}
         <div className="flex items-center shrink-0">
-          <button
-            type="button"
-            aria-label="Scan music library"
-            onClick={onTriggerScan}
-            disabled={isScanning}
-            className={cn(
-              'archival-tab-transition inline-flex items-center gap-2 border px-3.5 py-1.5 text-[13px] font-medium whitespace-nowrap shrink-0 cursor-pointer',
-              'border-accent bg-accent text-accent-foreground hover:opacity-90 disabled:opacity-60 disabled:cursor-wait',
-            )}
-          >
-            <RefreshCw
-              className={cn('h-3.5 w-3.5', isScanning && 'animate-spin')}
-              aria-hidden="true"
-            />
-            <span className="tabular-nums">
-              {isScanning
-                ? progressPct !== null
-                  ? `Scanning ${progressPct}%`
-                  : 'Scanning…'
-                : 'Scan Library'}
-            </span>
-          </button>
+          {activeSection === 'music' ? (
+            <button
+              type="button"
+              aria-label="Scan music library"
+              onClick={onTriggerMusicScan}
+              disabled={isScanning}
+              className={cn(
+                'archival-tab-transition inline-flex items-center gap-2 border px-3.5 py-1.5 text-[13px] font-medium whitespace-nowrap shrink-0 cursor-pointer',
+                'border-accent bg-accent text-accent-foreground hover:opacity-90 disabled:opacity-60 disabled:cursor-wait',
+              )}
+            >
+              <RefreshCw
+                className={cn('h-3.5 w-3.5', isScanning && 'animate-spin')}
+                aria-hidden="true"
+              />
+              <span className="tabular-nums">
+                {isScanning
+                  ? progressPct !== null
+                    ? `Scanning ${progressPct}%`
+                    : 'Scanning…'
+                  : 'Scan Music'}
+              </span>
+            </button>
+          ) : (
+            <button
+              type="button"
+              aria-label="Refresh video runtime status"
+              onClick={onRefreshSystemInfo}
+              disabled={systemRefreshing}
+              className={cn(
+                'archival-tab-transition inline-flex items-center gap-2 border px-3.5 py-1.5 text-[13px] font-medium whitespace-nowrap shrink-0 cursor-pointer',
+                'border-accent bg-accent text-accent-foreground hover:opacity-90 disabled:opacity-60 disabled:cursor-wait',
+              )}
+            >
+              <RefreshCw
+                className={cn('h-3.5 w-3.5', systemRefreshing && 'animate-spin')}
+                aria-hidden="true"
+              />
+              <span>{systemRefreshing ? 'Refreshing…' : 'Refresh Status'}</span>
+            </button>
+          )}
         </div>
       </div>
 
-      {/* Mobile theme selector rail — locked to exact --page-gutter and well under 15% sticky cap */}
+      {/* Mobile theme selector rail — kept well under 15% sticky height cap */}
       <div className="border-t border-border-side sm:hidden">
         <div className="archival-rail flex items-center justify-between py-1.5">
           <span className="text-[12px] text-muted-foreground">
-            {mountMode === 'read-write' ? 'Read-write ready' : 'Read-only audit'}
+            {activeSection === 'music' ? 'Music workspace' : 'Movies & TV workspace'}
           </span>
           <select
             aria-label="Theme palette"

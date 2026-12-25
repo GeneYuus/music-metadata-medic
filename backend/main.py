@@ -8,10 +8,18 @@ from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import Optional
 
-from fastapi import BackgroundTasks, FastAPI, HTTPException, Query
-from fastapi.responses import FileResponse
+from fastapi import BackgroundTasks, Body, FastAPI, HTTPException, Query, Request
+from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 
+from .arr_client import (
+    handle_radarr_webhook,
+    handle_sonarr_webhook,
+    list_arr_events,
+    sync_arr_libraries,
+    verify_webhook_secret,
+)
+from .config import get_settings, resolve_static_dir
 from .db import db_session, get_db_path, init_db
 from .models import (
     AlbumBlock,
@@ -26,6 +34,10 @@ from .models import (
     AuditSummary,
     BatchApproveRequest,
     BatchApproveResponse,
+    Control4AckResponse,
+    DiscModeLiteral,
+    DiscNormalizationPreviewResponse,
+    DismissFindingRequest,
     ExecuteBatchRequest,
     ExecutionBatchListResponse,
     ExecutionBatchRecord,
@@ -36,6 +48,15 @@ from .models import (
     HealthResponse,
     IssueType,
     JellyfinSyncResponse,
+    MusicApplyRequest,
+    MusicAuditFindingRecord,
+    MusicAuditFindingsResponse,
+    MusicAuditRunResponse,
+    MusicFoldersResponse,
+    MusicRollbackBatchRecord,
+    MusicRollbackExecuteResponse,
+    MusicRollbackListResponse,
+    MusicScanResponse,
     ProposalKindFilter,
     ProposalListResponse,
     ProposalPatchRequest,
@@ -43,9 +64,31 @@ from .models import (
     ProposalStatusFilter,
     RollbackBatchResponse,
     ScanRunStatus,
+    ArrEventsResponse,
+    ArrSyncResponse,
     SyncStatusResponse,
+    SystemInfoResponse,
     TrackRecord,
+    VideoJobBackupDeleteResponse,
+    VideoJobCreateRequest,
+    VideoJobCreateResponse,
+    VideoJobListResponse,
+    VideoJobRecord,
+    VideoJobRollbackResponse,
+    VideoLibraryResponse,
+    VideoOriginOverrideRequest,
+    VideoScanRequest,
+    VideoScanResponse,
 )
+from .disc_normalizer import build_disc_normalization_preview
+from .music_auditor import (
+    dismiss_music_audit_finding,
+    list_music_audit_findings,
+    reopen_music_audit_finding,
+    run_music_audit,
+)
+from .music_sovereignty import list_music_folders, scan_music_sovereignty
+from .system_info import build_system_info
 from .proposals import (
     batch_approve_proposals,
     delete_alias_entry,
@@ -60,8 +103,12 @@ from .rollback import (
     build_execution_preflight,
     execute_approved_batch,
     get_execution_batch,
+    get_music_rollback_batch,
     list_execution_batches,
+    list_music_rollback_batches,
     rollback_execution_batch,
+    rollback_music_batch,
+    start_music_apply_job,
 )
 from .scanner import (
     create_scan_run,
@@ -71,7 +118,28 @@ from .scanner import (
     normalize_album_key,
     normalize_artist_key,
 )
-from .sync import get_sync_status, trigger_jellyfin_refresh
+from .sync import (
+    JellyfinScope,
+    async_poll_jellyfin_scan_status,
+    async_trigger_jellyfin_refresh,
+    get_sync_status,
+    mark_control4_scanned,
+)
+from .video_auditor import (
+    get_video_plan,
+    list_video_library,
+    override_video_origin,
+    scan_video_libraries,
+)
+from .video_worker import (
+    InsufficientDiskSpaceError,
+    delete_job_backup,
+    enqueue_video_jobs,
+    get_video_job,
+    get_video_worker,
+    list_video_jobs,
+    rollback_video_job,
+)
 
 _scan_lock = threading.Lock()
 _active_scan_id: Optional[int] = None
@@ -82,12 +150,17 @@ _db_journal_mode: str = "wal"
 async def lifespan(_app: FastAPI):
     global _db_journal_mode
     _db_journal_mode = init_db()
-    yield
+    worker = get_video_worker()
+    await worker.start(db_path=get_db_path())
+    try:
+        yield
+    finally:
+        await worker.stop()
 
 
 app = FastAPI(
-    title="music-curator (Pass 3 — Atomic Writer, Rollback Ledger & Downstream Sync)",
-    version="3.0.0-pass3",
+    title="MM — Media Medic",
+    version="1.0.0-pass1",
     lifespan=lifespan,
 )
 
@@ -339,14 +412,121 @@ def _build_audit_views(conn, run_id: int) -> tuple[list[ArtistChannel], list[Alb
 def health() -> HealthResponse:
     mounts = get_mount_statuses()
     mode = "read-write" if any(m.writable for m in mounts) else "read-only"
+    cfg = get_settings()
     return HealthResponse(
         status="ok",
-        service="music-curator",
-        pass_stage="pass-3",
+        service="media-medic",
+        app_name=cfg.app_name,
+        short_name=cfg.app_short,
+        pass_stage="mm-pass-1",
         mode=mode,
         db_mode=_db_journal_mode,
         mounts=mounts,
     )
+
+
+# ---------------------------------------------------------------------------
+# MM Pass 1 Endpoints — System Info & Music Folder Sovereignty
+# ---------------------------------------------------------------------------
+
+
+@app.get("/api/system/info", response_model=SystemInfoResponse)
+def api_system_info() -> SystemInfoResponse:
+    return SystemInfoResponse(**build_system_info())
+
+
+@app.post("/api/music/scan", response_model=MusicScanResponse)
+def api_music_scan() -> MusicScanResponse:
+    return MusicScanResponse(**scan_music_sovereignty(db_path=get_db_path()))
+
+
+@app.get("/api/music/folders", response_model=MusicFoldersResponse)
+def api_music_folders(
+    role: Optional[str] = Query(None, max_length=64),
+    q: str = Query("", max_length=200),
+) -> MusicFoldersResponse:
+    return MusicFoldersResponse(
+        **list_music_folders(db_path=get_db_path(), role=role, q=q)
+    )
+
+
+# ---------------------------------------------------------------------------
+# MM Pass 2 Endpoints — Music Anomaly Auditor & Disc/Box-Set Normalization
+# ---------------------------------------------------------------------------
+
+
+@app.post("/api/music/audit/run", response_model=MusicAuditRunResponse)
+def api_music_audit_run() -> MusicAuditRunResponse:
+    return MusicAuditRunResponse(**run_music_audit(db_path=get_db_path()))
+
+
+@app.get("/api/music/audit/findings", response_model=MusicAuditFindingsResponse)
+def api_music_audit_findings(
+    code: Optional[str] = Query(None, max_length=64),
+    severity: Optional[str] = Query(None, max_length=16),
+    status: str = Query("open", max_length=16),
+    q: str = Query("", max_length=200),
+    page: int = Query(1, ge=1),
+    page_size: int = Query(50, ge=1, le=200),
+) -> MusicAuditFindingsResponse:
+    try:
+        payload = list_music_audit_findings(
+            db_path=get_db_path(),
+            code=code,
+            severity=severity,
+            status=status,
+            q=q,
+            page=page,
+            page_size=page_size,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    return MusicAuditFindingsResponse(**payload)
+
+
+@app.post("/api/music/audit/findings/{finding_id}/dismiss", response_model=MusicAuditFindingRecord)
+def api_dismiss_music_audit_finding(
+    finding_id: int,
+    payload: Optional[DismissFindingRequest] = None,
+) -> MusicAuditFindingRecord:
+    req = payload or DismissFindingRequest()
+    updated = dismiss_music_audit_finding(
+        finding_id,
+        reason=req.reason,
+        db_path=get_db_path(),
+    )
+    if updated is None:
+        raise HTTPException(status_code=404, detail="Audit finding not found")
+    return MusicAuditFindingRecord(**updated)
+
+
+@app.post("/api/music/audit/findings/{finding_id}/reopen", response_model=MusicAuditFindingRecord)
+def api_reopen_music_audit_finding(
+    finding_id: int,
+) -> MusicAuditFindingRecord:
+    updated = reopen_music_audit_finding(
+        finding_id,
+        db_path=get_db_path(),
+    )
+    if updated is None:
+        raise HTTPException(status_code=404, detail="Audit finding not found")
+    return MusicAuditFindingRecord(**updated)
+
+
+@app.get("/api/music/disc-normalization/preview", response_model=DiscNormalizationPreviewResponse)
+def api_disc_normalization_preview(
+    mode: DiscModeLiteral = Query("TAG_ONLY"),
+    only_actionable: bool = Query(True),
+) -> DiscNormalizationPreviewResponse:
+    try:
+        payload = build_disc_normalization_preview(
+            db_path=get_db_path(),
+            mode=mode,
+            only_actionable=only_actionable,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    return DiscNormalizationPreviewResponse(**payload)
 
 
 @app.post("/api/scan", response_model=ScanRunStatus, status_code=202)
@@ -667,24 +847,339 @@ def api_rollback_batch(batch_id: int) -> RollbackBatchResponse:
         return result
 
 
-@app.get("/api/sync/status", response_model=SyncStatusResponse)
-def api_sync_status() -> SyncStatusResponse:
-    with db_session() as conn:
-        return get_sync_status(conn)
+# ---------------------------------------------------------------------------
+# MM Pass 3 Endpoints — Safe Music Apply Jobs, Atomic Rollback & Dual Sync
+# ---------------------------------------------------------------------------
 
 
-@app.post("/api/sync/jellyfin", response_model=JellyfinSyncResponse)
-def api_sync_jellyfin() -> JellyfinSyncResponse:
+@app.post("/api/music/apply", response_model=MusicRollbackBatchRecord)
+def api_music_apply(
+    payload: Optional[MusicApplyRequest] = None,
+    wait: Optional[bool] = Query(None),
+) -> MusicRollbackBatchRecord:
+    req = payload or MusicApplyRequest()
+    should_wait = req.wait if wait is None else bool(wait)
+    raw_items = (
+        [item.model_dump(exclude_none=True) for item in req.items]
+        if req.items is not None
+        else None
+    )
     try:
-        return trigger_jellyfin_refresh()
+        batch = start_music_apply_job(
+            db_path=get_db_path(),
+            items=raw_items,
+            finding_ids=req.finding_ids,
+            proposal_ids=req.proposal_ids,
+            description=req.description,
+            relocate_files=req.relocate_files,
+            strip_mb_ids=req.strip_mb_ids,
+            trigger_jellyfin_refresh_flag=req.trigger_jellyfin_refresh,
+            wait=should_wait,
+        )
+    except PermissionError as exc:
+        raise HTTPException(status_code=403, detail=str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    return MusicRollbackBatchRecord(**batch)
+
+
+@app.get("/api/music/jobs/{job_id}", response_model=MusicRollbackBatchRecord)
+def api_music_job_status(job_id: str) -> MusicRollbackBatchRecord:
+    batch = get_music_rollback_batch(
+        db_path=get_db_path(),
+        job_id=job_id,
+        include_items=True,
+    )
+    if batch is None:
+        raise HTTPException(status_code=404, detail="Music apply job not found")
+    return MusicRollbackBatchRecord(**batch)
+
+
+@app.get("/api/music/rollback", response_model=MusicRollbackListResponse)
+def api_music_rollback_list(
+    limit: int = Query(50, ge=1, le=200),
+) -> MusicRollbackListResponse:
+    return MusicRollbackListResponse(
+        **list_music_rollback_batches(db_path=get_db_path(), limit=limit)
+    )
+
+
+@app.get("/api/music/rollback/{batch_id}", response_model=MusicRollbackBatchRecord)
+def api_music_rollback_detail(batch_id: int) -> MusicRollbackBatchRecord:
+    batch = get_music_rollback_batch(
+        db_path=get_db_path(),
+        batch_id=batch_id,
+        include_items=True,
+    )
+    if batch is None:
+        raise HTTPException(status_code=404, detail="Music rollback batch not found")
+    return MusicRollbackBatchRecord(**batch)
+
+
+@app.post("/api/music/rollback/{batch_id}", response_model=MusicRollbackExecuteResponse)
+def api_music_rollback_execute(batch_id: int) -> MusicRollbackExecuteResponse:
+    try:
+        result = rollback_music_batch(batch_id, db_path=get_db_path())
+    except PermissionError as exc:
+        raise HTTPException(status_code=403, detail=str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    if result is None:
+        raise HTTPException(status_code=404, detail="Music rollback batch not found")
+    return MusicRollbackExecuteResponse(**result)
+
+
+@app.get("/api/sync/status", response_model=SyncStatusResponse)
+async def api_sync_status() -> SyncStatusResponse:
+    jf_poll = await async_poll_jellyfin_scan_status()
+    with db_session() as conn:
+        return get_sync_status(conn, poll_jellyfin=False, jellyfin_poll_result=jf_poll)
+
+
+@app.post("/api/sync/jellyfin/refresh", response_model=JellyfinSyncResponse)
+async def api_sync_jellyfin_refresh(
+    scope: JellyfinScope = Query("music"),
+) -> JellyfinSyncResponse:
+    try:
+        return await async_trigger_jellyfin_refresh(scope=scope, db_path=get_db_path())
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
     except RuntimeError as exc:
         raise HTTPException(status_code=502, detail=str(exc)) from exc
 
 
+@app.post("/api/sync/jellyfin", response_model=JellyfinSyncResponse)
+async def api_sync_jellyfin() -> JellyfinSyncResponse:
+    try:
+        return await async_trigger_jellyfin_refresh(scope="music", db_path=get_db_path())
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    except RuntimeError as exc:
+        raise HTTPException(status_code=502, detail=str(exc)) from exc
+
+
+@app.post("/api/sync/control4/mark-scanned", response_model=Control4AckResponse)
+def api_sync_control4_mark_scanned() -> Control4AckResponse:
+    return Control4AckResponse(**mark_control4_scanned(db_path=get_db_path()))
+
+
+# ---------------------------------------------------------------------------
+# MM Pass 4 Routes — Radarr/Sonarr Integration, Video Inspector & Foreign-Film Engine
+# ---------------------------------------------------------------------------
+
+
+@app.post("/api/webhooks/radarr")
+async def api_webhook_radarr(
+    request: Request,
+    payload: dict = Body(...),
+) -> dict:
+    try:
+        verify_webhook_secret(request.headers)
+        return handle_radarr_webhook(payload, db_path=get_db_path())
+    except PermissionError as exc:
+        raise HTTPException(status_code=401, detail=str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@app.post("/api/webhooks/sonarr")
+async def api_webhook_sonarr(
+    request: Request,
+    payload: dict = Body(...),
+) -> dict:
+    try:
+        verify_webhook_secret(request.headers)
+        return handle_sonarr_webhook(payload, db_path=get_db_path())
+    except PermissionError as exc:
+        raise HTTPException(status_code=401, detail=str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@app.post("/api/arr/sync", response_model=ArrSyncResponse)
+def api_arr_sync() -> ArrSyncResponse:
+    return ArrSyncResponse(**sync_arr_libraries(db_path=get_db_path()))
+
+
+@app.get("/api/arr/events", response_model=ArrEventsResponse)
+def api_arr_events(
+    source: Optional[str] = Query(default=None),
+    limit: int = Query(50, ge=1, le=200),
+) -> ArrEventsResponse:
+    return ArrEventsResponse(**list_arr_events(source=source, limit=limit, db_path=get_db_path()))
+
+
+@app.post("/api/video/scan", response_model=VideoScanResponse)
+def api_video_scan(
+    req: Optional[VideoScanRequest] = Body(default=None),
+) -> VideoScanResponse:
+    lib = req.library if req else "all"
+    force = req.force_reprobe if req else False
+    return VideoScanResponse(
+        **scan_video_libraries(
+            library_filter=lib,
+            force_reprobe=force,
+            db_path=get_db_path(),
+        )
+    )
+
+
+@app.get("/api/video/library", response_model=VideoLibraryResponse)
+def api_video_library(
+    status: Optional[str] = Query(default=None),
+    foreign: Optional[bool] = Query(default=None),
+    library: Optional[str] = Query(default=None),
+    q: str = Query(default=""),
+    limit: int = Query(200, ge=1, le=500),
+    offset: int = Query(0, ge=0),
+) -> VideoLibraryResponse:
+    return VideoLibraryResponse(
+        **list_video_library(
+            status=status,
+            foreign=foreign,
+            library=library,
+            q=q,
+            limit=limit,
+            offset=offset,
+            db_path=get_db_path(),
+        )
+    )
+
+
+@app.get("/api/video/{video_id}/plan")
+def api_video_plan(
+    video_id: int,
+    keep_lossless: Optional[bool] = Query(default=None),
+    default_audio: Optional[str] = Query(default=None),
+) -> dict:
+    plan = get_video_plan(
+        video_id,
+        keep_lossless=keep_lossless,
+        foreign_default_audio=default_audio,
+        db_path=get_db_path(),
+    )
+    if plan is None:
+        raise HTTPException(status_code=404, detail="Video file not found")
+    return plan
+
+
+@app.patch("/api/video/{video_id}/origin")
+def api_video_override_origin(
+    video_id: int,
+    req: VideoOriginOverrideRequest,
+) -> dict:
+    try:
+        updated = override_video_origin(
+            video_id,
+            origin_lang=req.origin_lang,
+            default_audio=req.default_audio,
+            db_path=get_db_path(),
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    if updated is None:
+        raise HTTPException(status_code=404, detail="Video file not found")
+    return updated
+
+
+# ---------------------------------------------------------------------------
+# MM Pass 5 Routes — Video Remux & Conversion Worker, Rollback & Backup Cleanup
+# ---------------------------------------------------------------------------
+
+
+@app.post("/api/video/jobs", response_model=VideoJobCreateResponse)
+def api_create_video_jobs(req: VideoJobCreateRequest):
+    ids = req.resolved_ids()
+    if not ids:
+        raise HTTPException(status_code=400, detail="Provide at least one video_file_id")
+    try:
+        result = enqueue_video_jobs(
+            ids,
+            allow_video_transcode=req.allow_video_transcode,
+            hw_accel=req.hw_accel,
+            keep_lossless=req.keep_lossless,
+            foreign_default_audio=req.foreign_default_audio,
+            db_path=get_db_path(),
+        )
+        return VideoJobCreateResponse(**result)
+    except InsufficientDiskSpaceError as exc:
+        return JSONResponse(
+            status_code=507,
+            content={
+                "detail": str(exc),
+                "error_code": exc.error_code,
+                "preflight": exc.preflight,
+            },
+        )
+    except LookupError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    except PermissionError as exc:
+        raise HTTPException(status_code=403, detail=str(exc)) from exc
+    except FileNotFoundError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@app.get("/api/video/jobs", response_model=VideoJobListResponse)
+def api_list_video_jobs(
+    status: Optional[str] = Query(default=None),
+    limit: int = Query(100, ge=1, le=500),
+) -> VideoJobListResponse:
+    return VideoJobListResponse(
+        **list_video_jobs(status=status, limit=limit, db_path=get_db_path())
+    )
+
+
+@app.get("/api/video/jobs/{job_id}", response_model=VideoJobRecord)
+def api_get_video_job(job_id: int) -> VideoJobRecord:
+    job = get_video_job(job_id, db_path=get_db_path())
+    if job is None:
+        raise HTTPException(status_code=404, detail="Video job not found")
+    return VideoJobRecord(**job)
+
+
+@app.post("/api/video/jobs/{job_id}/cancel", response_model=VideoJobRecord)
+async def api_cancel_video_job(job_id: int) -> VideoJobRecord:
+    try:
+        job = await get_video_worker().cancel_job(job_id, db_path=get_db_path())
+        return VideoJobRecord(**job)
+    except LookupError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@app.post("/api/video/jobs/{job_id}/rollback", response_model=VideoJobRollbackResponse)
+def api_rollback_video_job(job_id: int) -> VideoJobRollbackResponse:
+    try:
+        result = rollback_video_job(job_id, db_path=get_db_path())
+        return VideoJobRollbackResponse(**result)
+    except LookupError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    except PermissionError as exc:
+        raise HTTPException(status_code=403, detail=str(exc)) from exc
+    except FileNotFoundError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@app.delete("/api/video/jobs/{job_id}/backup", response_model=VideoJobBackupDeleteResponse)
+def api_delete_video_job_backup(job_id: int) -> VideoJobBackupDeleteResponse:
+    try:
+        result = delete_job_backup(job_id, db_path=get_db_path())
+        return VideoJobBackupDeleteResponse(**result)
+    except LookupError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    except PermissionError as exc:
+        raise HTTPException(status_code=403, detail=str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
 # Mount built React/Vite SPA static bundle in production container
-_static_dir = Path(os.environ.get("MUSIC_CURATOR_STATIC_DIR", "/app/static"))
+_static_dir = resolve_static_dir()
 if _static_dir.exists() and (_static_dir / "index.html").exists():
     assets_dir = _static_dir / "assets"
     if assets_dir.exists():
