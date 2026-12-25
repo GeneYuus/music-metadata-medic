@@ -15,6 +15,12 @@ import {
   type MusicAuditFindingsResponse,
   type MusicAuditRunResponse,
 } from '../lib/api';
+import {
+  addStagedAnomalies,
+  getStagedAnomalies,
+  subscribeStagedAnomalies,
+  type StagedAnomalyItem,
+} from '../lib/staged-anomalies';
 import {cn} from '../lib/utils';
 
 interface MusicAnomalyAuditorProps {
@@ -194,7 +200,11 @@ export function MusicAnomalyAuditor({
     });
   };
 
-  const items = data?.items ?? [];
+  const [stagedAnomalies, setStagedAnomalies] = useState<StagedAnomalyItem[]>(() => getStagedAnomalies());
+  useEffect(() => subscribeStagedAnomalies(() => setStagedAnomalies(getStagedAnomalies())), []);
+  const stagedIds = new Set(stagedAnomalies.map((x) => x.id));
+  const rawItems = data?.items ?? [];
+  const items = statusFilter === 'open' ? rawItems.filter((f) => !stagedIds.has(f.id)) : rawItems;
   const counts = data?.counts;
   const openCount = counts?.by_status.open ?? 0;
   const dismissedCount = counts?.by_status.dismissed ?? 0;
@@ -225,28 +235,23 @@ export function MusicAnomalyAuditor({
   };
 
   const handleApplySelected = async () => {
-    const ids = Array.from(selectedIds);
-    if (ids.length === 0) return;
-    setApplyingSelected(true);
+    const picked = items.filter((f) => selectedIds.has(f.id));
+    if (picked.length === 0) return;
     setError(null);
-    setApplyStatusMessage(null);
-    try {
-      const res = await applyMusicFindings({
-        finding_ids: ids,
-        trigger_jellyfin_refresh: true,
-        strip_mb_ids: true,
-      });
-      setSelectedIds(new Set());
-      setApplyStatusMessage(
-        `Applied batch #${res.batch_id} (${res.succeeded_items ?? res.total_items} item(s)) with rollback snapshot.`,
-      );
-      await loadFindings();
-      onFindingsApplied?.();
-    } catch (err) {
-      setError(err instanceof Error ? err.message : 'Failed to apply selected findings');
-    } finally {
-      setApplyingSelected(false);
-    }
+    const updated = addStagedAnomalies(
+      picked.map((f) => ({
+        id: f.id,
+        detector_code: f.detector_code,
+        severity: f.severity,
+        summary: f.summary,
+        folder_rel_path: f.folder_rel_path ?? null,
+      })),
+    );
+    setStagedAnomalies(updated);
+    setSelectedIds(new Set());
+    setApplyStatusMessage(
+      `Queued ${picked.length} anomaly fix(es) to Apply Batch (${updated.length} total waiting in Apply Batch).`,
+    );
   };
 
   return (
@@ -263,6 +268,11 @@ export function MusicAnomalyAuditor({
         </div>
 
         <div className="flex flex-wrap items-center gap-2 shrink-0">
+          {stagedAnomalies.length > 0 && (
+            <span className="fluent-tabular text-[12px] font-medium text-[var(--fluent-accent)] whitespace-nowrap">
+              {stagedAnomalies.length} queued in Apply Batch
+            </span>
+          )}
           {lastRun && (
             <span className="fluent-tabular text-[12px] text-muted-foreground whitespace-nowrap">
               {lastRun.elapsed_ms.toFixed(1)} ms · {lastRun.total_open} open
@@ -285,7 +295,7 @@ export function MusicAnomalyAuditor({
           >
             <Play className="h-3.5 w-3.5" aria-hidden="true" />
             <span>
-              {applyingSelected ? 'Applying…' : `Apply Selected (${selectedIds.size})`}
+              {`Queue to Apply Batch (${selectedIds.size})`}
             </span>
           </button>
           <button

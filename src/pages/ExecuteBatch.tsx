@@ -1,7 +1,8 @@
-import {ChevronDown, ChevronRight, Play, RefreshCw} from 'lucide-react';
+import {ChevronDown, ChevronRight, Play, RefreshCw, X} from 'lucide-react';
 import {AnimatePresence, motion} from 'motion/react';
 import {useCallback, useEffect, useState} from 'react';
 import {
+  applyMusicFindings,
   executeBatch,
   fetchBatchPreflight,
   type ExecutionBatchRecord,
@@ -9,6 +10,13 @@ import {
 } from '../lib/api';
 import {disclosureFadeVariants, fadeVariants} from '../lib/motion';
 import {createSpecularHandlers} from '../lib/specular-fx';
+import {
+  clearStagedAnomalies,
+  getStagedAnomalies,
+  removeStagedAnomaly,
+  subscribeStagedAnomalies,
+  type StagedAnomalyItem,
+} from '../lib/staged-anomalies';
 import {cn} from '../lib/utils';
 
 interface ExecuteBatchProps {
@@ -115,6 +123,10 @@ export function ExecuteBatch({
   const [executing, setExecuting] = useState(false);
   const [lastBatch, setLastBatch] = useState<ExecutionBatchRecord | null>(null);
   const [logExpanded, setLogExpanded] = useState(true);
+  const [stagedAnomalies, setStagedAnomalies] = useState<StagedAnomalyItem[]>(() => getStagedAnomalies());
+  const [anomalyNotice, setAnomalyNotice] = useState<string | null>(null);
+
+  useEffect(() => subscribeStagedAnomalies(() => setStagedAnomalies(getStagedAnomalies())), []);
 
   const loadPreflight = useCallback(async () => {
     setLoading(true);
@@ -138,17 +150,35 @@ export function ExecuteBatch({
     void loadPreflight();
   }, [loadPreflight]);
 
+  const readyProposalsCount = preflight?.ready_proposals_count ?? 0;
+  const readyCount = readyProposalsCount + stagedAnomalies.length;
+
   const handleExecute = useCallback(async () => {
     setExecuting(true);
     setErrorMessage(null);
+    setAnomalyNotice(null);
     try {
-      const batch = await executeBatch({
-        optimize_artwork: optimizeArtwork,
-        mirror_control4: mirrorControl4,
-        relocate_files: relocateFiles,
-      });
-      setLastBatch(batch);
-      setLogExpanded(true);
+      if (stagedAnomalies.length > 0) {
+        const res = await applyMusicFindings({
+          finding_ids: stagedAnomalies.map((x) => x.id),
+          trigger_jellyfin_refresh: true,
+          strip_mb_ids: true,
+        });
+        clearStagedAnomalies();
+        setStagedAnomalies([]);
+        setAnomalyNotice(
+          `Applied ${stagedAnomalies.length} queued anomaly fix(es) in rollback batch #${res.batch_id} (${res.succeeded_items ?? res.total_items} file(s)).`,
+        );
+      }
+      if (readyProposalsCount > 0) {
+        const batch = await executeBatch({
+          optimize_artwork: optimizeArtwork,
+          mirror_control4: mirrorControl4,
+          relocate_files: relocateFiles,
+        });
+        setLastBatch(batch);
+        setLogExpanded(true);
+      }
       await loadPreflight();
       onBatchComplete();
     } catch (err) {
@@ -158,9 +188,7 @@ export function ExecuteBatch({
     } finally {
       setExecuting(false);
     }
-  }, [optimizeArtwork, mirrorControl4, relocateFiles, loadPreflight, onBatchComplete]);
-
-  const readyCount = preflight?.ready_proposals_count ?? 0;
+  }, [stagedAnomalies, readyProposalsCount, optimizeArtwork, mirrorControl4, relocateFiles, loadPreflight, onBatchComplete]);
   const canExecute =
     !loading && !executing && readyCount > 0 && Boolean(preflight?.any_mount_writable);
 
@@ -237,7 +265,7 @@ export function ExecuteBatch({
         <div className="px-4 py-3.5 space-y-1">
           <p className="text-[12px] text-muted-foreground">Queued Proposals</p>
           <p className="font-mono text-[22px] font-medium tabular-nums text-foreground">
-            {loading ? '—' : preflight?.ready_proposals_count ?? 0}
+            {loading ? '—' : readyCount}
           </p>
         </div>
         <div className="px-4 py-3.5 space-y-1">
@@ -265,6 +293,67 @@ export function ExecuteBatch({
           </p>
         </div>
       </div>
+
+      {anomalyNotice && (
+        <div
+          role="status"
+          className="fluent-card px-4 py-3 text-[13px] text-emerald-800 dark:text-emerald-400 flex items-center justify-between gap-3"
+        >
+          <span>{anomalyNotice}</span>
+          <button
+            type="button"
+            onClick={() => setAnomalyNotice(null)}
+            className="text-muted-foreground hover:text-foreground cursor-pointer"
+          >
+            <X className="h-3.5 w-3.5" aria-hidden="true" />
+          </button>
+        </div>
+      )}
+
+      {stagedAnomalies.length > 0 && (
+        <div className="archival-card bg-surface border border-border-side overflow-hidden">
+          <div className="flex items-center justify-between gap-3 px-4 py-3 border-b border-border">
+            <div className="space-y-0.5">
+              <h2 className="text-[14px] font-medium text-foreground">
+                Queued Anomaly Fixes ({stagedAnomalies.length})
+              </h2>
+              <p className="text-[12px] text-muted-foreground">
+                Staged from Library Anomaly Auditor. Executing creates a rollback snapshot, updates tags, and marks findings resolved.
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={() => {
+                clearStagedAnomalies();
+                setStagedAnomalies([]);
+              }}
+              className="text-[12px] text-muted-foreground hover:text-foreground border border-border px-2.5 py-1 cursor-pointer"
+            >
+              Clear Queue
+            </button>
+          </div>
+          <div className="divide-y divide-border max-h-64 overflow-y-auto">
+            {stagedAnomalies.map((item) => (
+              <div key={item.id} className="flex items-start justify-between gap-3 px-4 py-2.5 text-[12px]">
+                <div className="min-w-0 space-y-0.5">
+                  <div className="font-medium text-foreground">{item.summary}</div>
+                  <div className="font-mono text-[11px] text-muted-foreground truncate">
+                    {item.detector_code}{item.folder_rel_path ? ` · ${item.folder_rel_path}` : ''}
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setStagedAnomalies(removeStagedAnomaly(item.id))}
+                  aria-label={`Remove finding ${item.id} from batch`}
+                  className="text-muted-foreground hover:text-foreground p-1 shrink-0 cursor-pointer"
+                >
+                  <X className="h-3.5 w-3.5" aria-hidden="true" />
+                </button>
+              </div>
+            ))}
+          </div>
+        </div>
+      )}
 
       {/* 12-Column Settings & Pre-Flight Sheet */}
       {!loading && readyCount === 0 && !lastBatch ? (
