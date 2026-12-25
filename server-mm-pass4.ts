@@ -73,6 +73,7 @@ interface VideoFileRecord {
   review_required: boolean;
   roku_status: RokuStatus;
   user_default_audio: 'original' | 'english' | null;
+  source?: 'library' | 'intake';
   last_probed_at: string | null;
   probe_error: string | null;
   streams: VideoStreamRecord[];
@@ -97,7 +98,7 @@ interface ArrWebhookEventRecord {
 const DEFAULT_ARR_PATH_MAPS =
   '/movies=/media/movies,/data/media/movies=/media/movies,/tv=/media/tv,/data/media/tv=/media/tv';
 
-const VIDEO_EXTENSIONS = new Set(['.mkv', '.mp4', '.m4v', '.avi', '.ts']);
+const VIDEO_EXTENSIONS = new Set(['.mkv', '.mp4', '.mov', '.m4v', '.avi', '.ts']);
 const COVER_CODECS = new Set(['mjpeg', 'png', 'bmp', 'webp', 'gif', 'tiff']);
 const ROKU_NATIVE_AUDIO = new Set(['ac3', 'eac3', 'aac']);
 const ROKU_NATIVE_SUBS = new Set(['subrip', 'srt', 'webvtt', 'vtt', 'mov_text']);
@@ -677,6 +678,11 @@ export interface Pass4VideoStore {
     id: number,
     options?: {keepLossless?: boolean; defaultAudio?: 'original' | 'english'},
   ) => ReturnType<typeof evaluateAndPlan> | null;
+  upsertVideo: (
+    filePath: string,
+    libraryType: 'movie' | 'tv',
+    arrMeta?: Partial<VideoFileRecord>,
+  ) => VideoFileRecord;
 }
 
 export function registerMmPass4Routes(app: Express): Pass4VideoStore {
@@ -774,6 +780,7 @@ export function registerMmPass4Routes(app: Express): Pass4VideoStore {
       review_required: originConfidence < 0.8 || originLang === 'und',
       roku_status: 'REVIEW_REQUIRED',
       user_default_audio: null,
+      source: arrMeta?.source || 'library',
       last_probed_at: nowIso,
       probe_error: null,
       streams,
@@ -1102,7 +1109,7 @@ export function registerMmPass4Routes(app: Express): Pass4VideoStore {
     res.json({video: rec, ...plan});
   });
 
-  app.patch('/api/video/:id/origin', (req: Request, res: Response) => {
+  const handleOriginOverride = (req: Request, res: Response) => {
     const id = Number(req.params.id);
     const rec = videos.get(id);
     if (!rec) {
@@ -1129,7 +1136,10 @@ export function registerMmPass4Routes(app: Express): Pass4VideoStore {
     rec.roku_status = plan.roku_status;
     rec.findings = plan.findings;
     res.json({video: rec, plan});
-  });
+  };
+
+  app.patch('/api/video/:id/origin', handleOriginOverride);
+  app.post('/api/video/files/:id/confirm-origin', handleOriginOverride);
 
   return {
     getVideo: (id: number) => videos.get(id),
@@ -1138,5 +1148,10 @@ export function registerMmPass4Routes(app: Express): Pass4VideoStore {
       if (!rec) return null;
       return evaluateAndPlan(rec, options);
     },
+    upsertVideo: (
+      filePath: string,
+      libraryType: 'movie' | 'tv',
+      arrMeta?: Partial<VideoFileRecord>,
+    ) => upsertVideo(filePath, libraryType, arrMeta).video,
   };
 }

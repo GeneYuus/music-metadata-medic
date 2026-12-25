@@ -485,6 +485,13 @@ export interface SyncStatusResponse {
   jellyfin_url_host: string | null;
   control4_mount_present: boolean;
   control4_mount_writable: boolean;
+  control4_dirty?: boolean;
+  control4_dirty_count?: number;
+  control4_last_dirty_at?: string | null;
+  control4_last_scanned_at?: string | null;
+  jellyfin_scan_state?: string | null;
+  jellyfin_scan_progress_pct?: number | null;
+  jellyfin_last_refresh_at?: string | null;
   last_batch_id: number | null;
   last_batch_at: string | null;
 }
@@ -866,6 +873,627 @@ export function fetchDiscNormalizationPreview(
     `/api/music/disc-normalization/preview?${params.toString()}`,
   );
 }
+
+// ---------------------------------------------------------------------------
+// MM Pass 3 API — Music Apply, Rollback History, Jellyfin Scopes & Control4 SMB
+// ---------------------------------------------------------------------------
+
+export interface MusicApplyResponse {
+  batch_id: number;
+  job_id?: string | null;
+  status: string;
+  total_items: number;
+  processed_items?: number;
+  succeeded_items?: number;
+  failed_items?: number;
+  skipped_items?: number;
+}
+
+export interface MusicRollbackBatchRecord {
+  id: number;
+  job_id?: string | null;
+  description?: string | null;
+  status: string;
+  total_items: number;
+  processed_items?: number;
+  succeeded_items: number;
+  failed_items: number;
+  skipped_items?: number;
+  created_at?: string | null;
+  started_at?: string | null;
+  completed_at?: string | null;
+  rolled_back_at?: string | null;
+  jellyfin_refresh_status?: string | null;
+}
+
+export interface MusicRollbackListResponse {
+  items: MusicRollbackBatchRecord[];
+  total: number;
+}
+
+export interface MusicRollbackExecuteResponse {
+  ok?: boolean;
+  batch: MusicRollbackBatchRecord;
+  restored_items: number;
+  failed_restorations?: number;
+}
+
+export interface Control4AckResponse {
+  ok?: boolean;
+  control4_dirty: boolean;
+  control4_dirty_count: number;
+  marked_scanned_at?: string | null;
+}
+
+export function applyMusicFindings(payload: {
+  finding_ids?: number[];
+  proposal_ids?: number[];
+  trigger_jellyfin_refresh?: boolean;
+  strip_mb_ids?: boolean;
+}): Promise<MusicApplyResponse> {
+  return fetchJson<MusicApplyResponse>('/api/music/apply', {
+    method: 'POST',
+    headers: {'Content-Type': 'application/json'},
+    body: JSON.stringify(payload),
+  });
+}
+
+export function fetchMusicRollbackBatches(limit = 50): Promise<MusicRollbackListResponse> {
+  return fetchJson<MusicRollbackListResponse>(`/api/music/rollback?limit=${limit}`);
+}
+
+export function rollbackMusicBatch(batchId: number): Promise<MusicRollbackExecuteResponse> {
+  return fetchJson<MusicRollbackExecuteResponse>(`/api/music/rollback/${batchId}`, {
+    method: 'POST',
+  });
+}
+
+export function triggerJellyfinRefreshScope(
+  scope: 'music' | 'video' | 'all' = 'music',
+): Promise<JellyfinSyncResponse> {
+  return fetchJson<JellyfinSyncResponse>(`/api/sync/jellyfin/refresh?scope=${scope}`, {
+    method: 'POST',
+  });
+}
+
+export function markControl4Scanned(): Promise<Control4AckResponse> {
+  return fetchJson<Control4AckResponse>('/api/sync/control4/mark-scanned', {
+    method: 'POST',
+  });
+}
+
+// ---------------------------------------------------------------------------
+// MM Pass 4 & 5 API — Movies & TV Roku Inspector, Stream Planner, Arr & Jobs
+// ---------------------------------------------------------------------------
+
+export type RokuStatus =
+  | 'DIRECT_PLAY_READY'
+  | 'REMUX_AUDIO_ONLY'
+  | 'VIDEO_TRANSCODE_NEEDED'
+  | 'REVIEW_REQUIRED';
+
+export interface VideoStreamRecord {
+  stream_index: number;
+  codec_type: 'video' | 'audio' | 'subtitle';
+  codec_name: string;
+  profile: string | null;
+  pix_fmt: string | null;
+  width: number | null;
+  height: number | null;
+  level: number | null;
+  color_transfer: string | null;
+  color_primaries: string | null;
+  channels: number | null;
+  channel_layout: string | null;
+  bitrate: number | null;
+  language: string | null;
+  title: string | null;
+  is_default: boolean;
+  is_forced: boolean;
+  is_hearing_impaired: boolean;
+  is_commentary: boolean;
+}
+
+export interface VideoFindingRecord {
+  code: string;
+  severity: 'HIGH' | 'MEDIUM' | 'LOW';
+  summary: string;
+  recommended_action: string;
+  status: string;
+  created_at?: string;
+}
+
+export interface VideoFileRecord {
+  id: number;
+  file_path: string;
+  rel_path: string;
+  library_type: 'movie' | 'tv';
+  source?: 'library' | 'intake';
+  title: string;
+  year: number | null;
+  size_bytes: number;
+  duration_sec: number | null;
+  container: string | null;
+  video_codec: string | null;
+  overall_bitrate: number | null;
+  radarr_movie_id: number | null;
+  sonarr_series_id: number | null;
+  tmdb_id: number | null;
+  tvdb_id: number | null;
+  arr_linked: boolean;
+  arr_original_language: string | null;
+  arr_original_title: string | null;
+  origin_lang: string;
+  origin_lang_name: string;
+  origin_confidence: number;
+  origin_source: string;
+  origin_reasons: string[];
+  is_foreign_film: boolean;
+  review_required: boolean;
+  roku_status: RokuStatus;
+  user_default_audio: 'original' | 'english' | null;
+  last_probed_at: string | null;
+  probe_error: string | null;
+  streams: VideoStreamRecord[];
+  findings: VideoFindingRecord[];
+}
+
+export interface VideoLibraryResponse {
+  items: VideoFileRecord[];
+  total: number;
+  counts: {
+    by_status: Record<string, number>;
+    by_library: Record<string, number>;
+    foreign_total: number;
+  };
+}
+
+export interface VideoScanResponse {
+  status: string;
+  scanned_at: string;
+  total_scanned: number;
+  probed_fresh: number;
+  cache_hits: number;
+  errors: number;
+  foreign_count: number;
+  status_counts: Record<string, number>;
+}
+
+export interface PlannedOutputStream {
+  role: string;
+  action: 'copy' | 'encode' | 'drop';
+  source_stream_index?: number | null;
+  codec?: string;
+  channels?: number | null;
+  language?: string | null;
+  title?: string | null;
+  is_default?: boolean;
+  is_forced?: boolean;
+  reason?: string;
+}
+
+export interface VideoPlanResponse {
+  video?: VideoFileRecord;
+  roku_status: RokuStatus;
+  action_needed?: boolean;
+  video_transcode_needed?: boolean;
+  keep_lossless?: boolean;
+  foreign_default_audio?: 'original' | 'english';
+  origin?: {
+    origin_lang: string;
+    origin_lang_name?: string;
+    origin_confidence: number;
+    origin_source: string;
+    is_foreign_film: boolean;
+    review_required: boolean;
+    reasons?: string[];
+  };
+  video_plan?: {
+    action: 'copy' | 'transcode';
+    source_codec?: string;
+    target_codec?: string;
+    reason?: string;
+  };
+  audio_plan?: PlannedOutputStream[];
+  subtitle_plan?: PlannedOutputStream[];
+  dropped_streams?: Array<{
+    stream_index: number;
+    codec_type: string;
+    codec_name: string;
+    language?: string | null;
+    reason?: string;
+  }>;
+  summary_before_after?: {
+    before_audio?: string;
+    after_audio?: string;
+    video?: string;
+  };
+  disk_preflight?: {
+    source_size_bytes?: number;
+    estimated_output_bytes?: number;
+    required_free_bytes?: number;
+    required_free_gb?: number;
+    available_free_gb?: number | null;
+    always_use_staging?: boolean;
+    staging_root?: string;
+    use_staging_swap?: boolean;
+    sufficient_space?: boolean;
+    reason?: string;
+  };
+  findings?: VideoFindingRecord[];
+}
+
+export interface ArrSyncServiceResult {
+  configured: boolean;
+  reachable: boolean;
+  synced_movies: number;
+  synced_series: number;
+  synced_episodes: number;
+  skipped: number;
+  error: string | null;
+}
+
+export interface ArrSyncResponse {
+  status: string;
+  synced_at: string;
+  radarr: ArrSyncServiceResult;
+  sonarr: ArrSyncServiceResult;
+}
+
+export interface ArrWebhookEventRecord {
+  id: number;
+  source: 'radarr' | 'sonarr';
+  event_type: string;
+  title: string | null;
+  file_path: string | null;
+  origin_lang: string | null;
+  action_taken: string | null;
+  video_file_id: number | null;
+  status: string;
+  error_message: string | null;
+  received_at: string;
+}
+
+export interface ArrEventsResponse {
+  items: ArrWebhookEventRecord[];
+  total: number;
+}
+
+export type VideoJobStatus =
+  | 'queued'
+  | 'running'
+  | 'completed'
+  | 'failed'
+  | 'cancelled'
+  | 'rolled_back';
+
+export interface VideoJobRecord {
+  id: number;
+  video_file_id: number;
+  video_title: string | null;
+  library_type: 'movie' | 'tv' | null;
+  origin_lang: string | null;
+  is_foreign_film: boolean;
+  job_type: string;
+  status: VideoJobStatus;
+  stage: string;
+  source_path: string | null;
+  target_output_path: string | null;
+  staging_temp_path: string | null;
+  backup_path: string | null;
+  backup_size_bytes: number | null;
+  backup_deleted_at: string | null;
+  backup_exists: boolean;
+  used_staging: boolean;
+  allow_video_transcode: boolean;
+  hw_accel: string;
+  keep_lossless: boolean;
+  foreign_default_audio: string | null;
+  progress_pct: number;
+  fps: number | null;
+  speed: string | null;
+  eta_sec: number | null;
+  eta_seconds: number | null;
+  total_size_bytes: number | null;
+  output_size_bytes: number | null;
+  jellyfin_notified: boolean;
+  arr_notified: boolean;
+  error_message: string | null;
+  created_at: string;
+  started_at: string | null;
+  completed_at: string | null;
+  rolled_back_at: string | null;
+  can_cancel: boolean;
+  can_rollback: boolean;
+  can_delete_backup: boolean;
+}
+
+export interface VideoJobListResponse {
+  items: VideoJobRecord[];
+  total: number;
+  counts: Record<string, number>;
+}
+
+export interface VideoJobCreateResponse {
+  enqueued: number;
+  jobs: VideoJobRecord[];
+  skipped: Array<Record<string, unknown>>;
+}
+
+export function scanVideoLibraries(
+  library: 'all' | 'movie' | 'tv' = 'all',
+  forceReprobe = false,
+): Promise<VideoScanResponse> {
+  return fetchJson<VideoScanResponse>('/api/video/scan', {
+    method: 'POST',
+    headers: {'Content-Type': 'application/json'},
+    body: JSON.stringify({library, force_reprobe: forceReprobe}),
+  });
+}
+
+export function fetchVideoLibrary(options: {
+  status?: string;
+  foreign?: boolean;
+  library?: string;
+  q?: string;
+} = {}): Promise<VideoLibraryResponse> {
+  const params = new URLSearchParams();
+  if (options.status && options.status !== 'ALL') params.set('status', options.status);
+  if (options.foreign !== undefined) params.set('foreign', String(options.foreign));
+  if (options.library && options.library !== 'all') params.set('library', options.library);
+  if (options.q?.trim()) params.set('q', options.q.trim());
+  const qs = params.toString();
+  return fetchJson<VideoLibraryResponse>(qs ? `/api/video/library?${qs}` : '/api/video/library');
+}
+
+export function fetchVideoPlan(
+  videoId: number,
+  options: {keepLossless?: boolean; defaultAudio?: 'original' | 'english'} = {},
+): Promise<VideoPlanResponse> {
+  const params = new URLSearchParams();
+  if (options.keepLossless !== undefined) params.set('keep_lossless', String(options.keepLossless));
+  if (options.defaultAudio) params.set('default_audio', options.defaultAudio);
+  const qs = params.toString();
+  return fetchJson<VideoPlanResponse>(
+    qs ? `/api/video/${videoId}/plan?${qs}` : `/api/video/${videoId}/plan`,
+  );
+}
+
+export function confirmVideoOrigin(
+  videoId: number,
+  payload: {origin_lang: string; default_audio?: 'original' | 'english'},
+): Promise<{video: VideoFileRecord; plan: VideoPlanResponse}> {
+  return fetchJson<{video: VideoFileRecord; plan: VideoPlanResponse}>(
+    `/api/video/files/${videoId}/confirm-origin`,
+    {
+      method: 'POST',
+      headers: {'Content-Type': 'application/json'},
+      body: JSON.stringify(payload),
+    },
+  );
+}
+
+export function syncArrLibraries(): Promise<ArrSyncResponse> {
+  return fetchJson<ArrSyncResponse>('/api/arr/sync', {method: 'POST'});
+}
+
+export function fetchArrEvents(limit = 30): Promise<ArrEventsResponse> {
+  return fetchJson<ArrEventsResponse>(`/api/arr/events?limit=${limit}`);
+}
+
+export function enqueueVideoJobs(payload: {
+  video_file_ids: number[];
+  allow_video_transcode?: boolean;
+  hw_accel?: 'cpu' | 'nvenc' | 'qsv';
+  keep_lossless?: boolean;
+  foreign_default_audio?: 'original' | 'english';
+}): Promise<VideoJobCreateResponse> {
+  return fetchJson<VideoJobCreateResponse>('/api/video/jobs', {
+    method: 'POST',
+    headers: {'Content-Type': 'application/json'},
+    body: JSON.stringify(payload),
+  });
+}
+
+export function fetchVideoJobs(status?: string): Promise<VideoJobListResponse> {
+  const qs = status && status !== 'all' ? `?status=${encodeURIComponent(status)}` : '';
+  return fetchJson<VideoJobListResponse>(`/api/video/jobs${qs}`);
+}
+
+export function cancelVideoJob(jobId: number): Promise<VideoJobRecord> {
+  return fetchJson<VideoJobRecord>(`/api/video/jobs/${jobId}/cancel`, {method: 'POST'});
+}
+
+export function rollbackVideoJob(jobId: number): Promise<{ok: boolean; job: VideoJobRecord}> {
+  return fetchJson<{ok: boolean; job: VideoJobRecord}>(`/api/video/jobs/${jobId}/rollback`, {
+    method: 'POST',
+  });
+}
+
+export function deleteVideoJobBackup(
+  jobId: number,
+): Promise<{ok: boolean; job_id: number; reclaimed_bytes: number}> {
+  return fetchJson<{ok: boolean; job_id: number; reclaimed_bytes: number}>(
+    `/api/video/jobs/${jobId}/backup`,
+    {method: 'DELETE'},
+  );
+}
+
+// ---------------------------------------------------------------------------
+// MM Pass 6 API — Streaming Media Intake & Runtime Settings
+// ---------------------------------------------------------------------------
+
+export interface IntakeAudioTags {
+  artist: string;
+  album_artist: string;
+  album: string;
+  title: string;
+  year: number | null;
+  disc_no: number | null;
+  disc_total: number | null;
+  track_no: number | null;
+  track_total: number | null;
+}
+
+export interface IntakeAudioAnomaly {
+  code: string;
+  severity: 'HIGH' | 'MEDIUM' | 'LOW';
+  summary: string;
+}
+
+export interface IntakeItemRecord {
+  intake_id: string;
+  kind: 'video' | 'audio';
+  source: 'intake' | 'path';
+  filename: string;
+  source_path: string;
+  output_path: string;
+  size_bytes: number;
+  extension: string;
+  format_detected: string | null;
+  video_file_id: number | null;
+  status: 'inspected' | 'fixed' | 'committed';
+  tags: IntakeAudioTags;
+  anomalies: IntakeAudioAnomaly[];
+  committed_library: string | null;
+  committed_path: string | null;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface IntakeInspectResponse {
+  intake: IntakeItemRecord;
+  kind: 'video' | 'audio';
+  video?: VideoFileRecord;
+  plan?: VideoPlanResponse | null;
+  audio?: {
+    format_detected: string;
+    format_mismatch: boolean;
+    tags: IntakeAudioTags;
+    anomalies: IntakeAudioAnomaly[];
+    has_mb_ids?: boolean;
+  };
+}
+
+export interface RuntimeSettingsRecord {
+  arr_auto_remux_on_import: boolean;
+  keep_lossless_audio_default: boolean;
+  foreign_default_audio: 'original' | 'english';
+  always_use_staging: boolean;
+  external_enrichment_default: boolean;
+  relocate_files_default: boolean;
+  min_free_space_multiplier: number;
+  staging_space_multiplier: number;
+  video_max_concurrency: number;
+  video_transcode_hw_accel: 'cpu' | 'nvenc' | 'qsv';
+}
+
+export function fetchIntakeItems(limit = 30): Promise<{items: IntakeItemRecord[]; total: number}> {
+  return fetchJson<{items: IntakeItemRecord[]; total: number}>(`/api/intake?limit=${limit}`);
+}
+
+export function uploadIntakeFileWithProgress(
+  file: File,
+  onProgress: (info: {percent: number; mbps: number; loadedBytes: number; totalBytes: number}) => void,
+): Promise<IntakeInspectResponse> {
+  return new Promise((resolve, reject) => {
+    const xhr = new XMLHttpRequest();
+    const formData = new FormData();
+    formData.append('file', file, file.name);
+    const startedAt = performance.now();
+
+    xhr.upload.onprogress = (evt) => {
+      if (!evt.lengthComputable) return;
+      const elapsedSec = Math.max((performance.now() - startedAt) / 1000, 0.05);
+      const mbps = evt.loaded / (1024 * 1024) / elapsedSec;
+      const percent = evt.total > 0 ? Math.min(100, (evt.loaded / evt.total) * 100) : 0;
+      onProgress({
+        percent,
+        mbps,
+        loadedBytes: evt.loaded,
+        totalBytes: evt.total,
+      });
+    };
+
+    xhr.onload = () => {
+      try {
+        const parsed = JSON.parse(xhr.responseText || '{}');
+        if (xhr.status >= 200 && xhr.status < 300) {
+          resolve(parsed as IntakeInspectResponse);
+        } else {
+          reject(new Error(parsed?.detail || `Upload failed (${xhr.status})`));
+        }
+      } catch {
+        reject(new Error(`Upload failed (${xhr.status})`));
+      }
+    };
+
+    xhr.onerror = () => reject(new Error('Network error during media upload'));
+    xhr.open('POST', '/api/intake/upload');
+    xhr.setRequestHeader('Accept', 'application/json');
+    xhr.send(formData);
+  });
+}
+
+export function inspectIntakePath(serverPath: string): Promise<IntakeInspectResponse> {
+  return fetchJson<IntakeInspectResponse>('/api/intake/path', {
+    method: 'POST',
+    headers: {'Content-Type': 'application/json'},
+    body: JSON.stringify({path: serverPath}),
+  });
+}
+
+export function applyIntakeAudioTags(
+  intakeId: string,
+  payload: Partial<IntakeAudioTags> & {id3v23?: boolean; strip_mb_ids?: boolean},
+): Promise<{intake: IntakeItemRecord; audio: NonNullable<IntakeInspectResponse['audio']>}> {
+  return fetchJson<{intake: IntakeItemRecord; audio: NonNullable<IntakeInspectResponse['audio']>}>(
+    `/api/intake/${encodeURIComponent(intakeId)}/audio/apply`,
+    {
+      method: 'POST',
+      headers: {'Content-Type': 'application/json'},
+      body: JSON.stringify(payload),
+    },
+  );
+}
+
+export function commitIntakeItem(
+  intakeId: string,
+  payload: {
+    library: 'movies' | 'tv' | 'music';
+    subfolder?: string;
+    filename?: string;
+    trigger_refresh?: boolean;
+  },
+): Promise<{intake: IntakeItemRecord; committed_path: string; library: string}> {
+  return fetchJson<{intake: IntakeItemRecord; committed_path: string; library: string}>(
+    `/api/intake/${encodeURIComponent(intakeId)}/commit`,
+    {
+      method: 'POST',
+      headers: {'Content-Type': 'application/json'},
+      body: JSON.stringify(payload),
+    },
+  );
+}
+
+export function getIntakeDownloadUrl(intakeId: string): string {
+  return `/api/intake/${encodeURIComponent(intakeId)}/download`;
+}
+
+export function fetchRuntimeSettings(): Promise<RuntimeSettingsRecord> {
+  return fetchJson<RuntimeSettingsRecord>('/api/settings/runtime');
+}
+
+export function patchRuntimeSettings(
+  patch: Partial<RuntimeSettingsRecord>,
+): Promise<RuntimeSettingsRecord> {
+  return fetchJson<RuntimeSettingsRecord>('/api/settings/runtime', {
+    method: 'PATCH',
+    headers: {'Content-Type': 'application/json'},
+    body: JSON.stringify(patch),
+  });
+}
+
 
 
 

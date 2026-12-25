@@ -713,6 +713,35 @@ def _migration_006_mm_pass5_video_worker(conn: sqlite3.Connection) -> None:
     )
 
 
+def _migration_007_mm_pass6_intake(conn: sqlite3.Connection) -> None:
+    _add_column_if_missing(conn, "video_files", "source", "TEXT NOT NULL DEFAULT 'library'")
+    conn.executescript(
+        """
+        CREATE TABLE IF NOT EXISTS intake_items (
+            intake_id TEXT PRIMARY KEY,
+            kind TEXT NOT NULL,
+            source TEXT NOT NULL DEFAULT 'intake',
+            filename TEXT NOT NULL,
+            source_path TEXT NOT NULL,
+            output_path TEXT,
+            size_bytes INTEGER NOT NULL DEFAULT 0,
+            extension TEXT NOT NULL DEFAULT '',
+            format_detected TEXT,
+            video_file_id INTEGER,
+            status TEXT NOT NULL DEFAULT 'inspected',
+            tags_json TEXT NOT NULL DEFAULT '{}',
+            anomalies_json TEXT NOT NULL DEFAULT '[]',
+            committed_library TEXT,
+            committed_path TEXT,
+            created_at TEXT NOT NULL,
+            updated_at TEXT NOT NULL
+        );
+        CREATE INDEX IF NOT EXISTS idx_intake_items_created ON intake_items(created_at DESC);
+        CREATE INDEX IF NOT EXISTS idx_video_files_source ON video_files(source);
+        """
+    )
+
+
 MIGRATIONS: tuple[tuple[int, str, object], ...] = (
     (1, "legacy_music_tables", _migration_001_legacy_music_tables),
     (2, "media_medic_unified_schema", _migration_002_media_medic_unified_schema),
@@ -720,6 +749,7 @@ MIGRATIONS: tuple[tuple[int, str, object], ...] = (
     (4, "mm_pass3_rollback_and_sync", _migration_004_mm_pass3_rollback_and_sync),
     (5, "mm_pass4_video_inspector_and_arr", _migration_005_mm_pass4_video_inspector_and_arr),
     (6, "mm_pass5_video_worker", _migration_006_mm_pass5_video_worker),
+    (7, "mm_pass6_intake", _migration_007_mm_pass6_intake),
 )
 
 

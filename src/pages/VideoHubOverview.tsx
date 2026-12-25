@@ -1,299 +1,559 @@
-import {RefreshCw} from 'lucide-react';
-import type {IntegrationStatusInfo, RootSpaceInfo, SystemInfoResponse} from '../lib/api';
+import {
+  Check,
+  Copy,
+  Film,
+  Play,
+  RefreshCw,
+  ScanSearch,
+  Shield,
+  SlidersHorizontal,
+  Webhook,
+} from 'lucide-react';
+import {useCallback, useEffect, useMemo, useState} from 'react';
+import {
+  enqueueVideoJobs,
+  fetchArrEvents,
+  fetchVideoLibrary,
+  patchRuntimeSettings,
+  scanVideoLibraries,
+  syncArrLibraries,
+  type ArrWebhookEventRecord,
+  type RuntimeSettingsRecord,
+  type SystemInfoResponse,
+  type VideoFileRecord,
+} from '../lib/api';
 import {cn} from '../lib/utils';
+import {
+  FluentExpander,
+  FluentSegmentedControl,
+  FluentStatusBadge,
+  FluentToggleSwitch,
+} from '../components/FluentControls';
+import {MediaDropzone, type ActiveUploadProgress} from '../components/MediaDropzone';
 
-interface VideoHubOverviewProps {
+type VideoFilterId =
+  | 'ALL'
+  | 'REMUX_AUDIO_ONLY'
+  | 'FOREIGN'
+  | 'REVIEW_REQUIRED'
+  | 'VIDEO_TRANSCODE_NEEDED'
+  | 'DIRECT_PLAY_READY';
+
+export interface VideoHubOverviewProps {
   systemInfo: SystemInfoResponse | null;
-  loading: boolean;
-  refreshing: boolean;
-  onRefresh: () => void;
+  runtimeSettings: RuntimeSettingsRecord | null;
+  searchQuery: string;
+  uploading: boolean;
+  uploadProgress: ActiveUploadProgress | null;
+  refreshToken: number;
+  onFilesSelected: (files: File[]) => void;
+  onOpenPlanner: (video: VideoFileRecord) => void;
+  onRuntimeSettingsUpdated: (next: RuntimeSettingsRecord) => void;
+  onJobsChanged: () => void;
+  onRefreshSystemInfo: () => void;
+  onNotify: (message: string, tone?: 'success' | 'danger' | 'info') => void;
 }
 
-function formatGb(val: number | null | undefined): string {
-  if (val === null || val === undefined) return 'Not mounted';
-  return `${val.toLocaleString(undefined, {minimumFractionDigits: 1, maximumFractionDigits: 1})} GB`;
+function formatBytes(bytes: number): string {
+  if (!bytes || bytes <= 0) return '—';
+  if (bytes >= 1024 ** 3) return `${(bytes / 1024 ** 3).toFixed(2)} GB`;
+  return `${(bytes / 1024 ** 2).toFixed(0)} MB`;
 }
 
-function statusMeta(status: IntegrationStatusInfo['status'] | undefined): {
+function getResolutionHdr(video: VideoFileRecord): string {
+  const vStream = video.streams.find((s) => s.codec_type === 'video');
+  if (!vStream) return (video.video_codec || video.container || 'Video').toUpperCase();
+  const res =
+    vStream.height && vStream.height >= 2100
+      ? '4K'
+      : vStream.height && vStream.height >= 1000
+        ? '1080p'
+        : vStream.height && vStream.height >= 700
+          ? '720p'
+          : vStream.height
+            ? `${vStream.height}p`
+            : '';
+  const hdr =
+    vStream.color_transfer === 'smpte2084'
+      ? 'HDR10'
+      : vStream.color_transfer === 'arib-std-b67'
+        ? 'HLG'
+        : '';
+  return [res, hdr, vStream.codec_name.toUpperCase()].filter(Boolean).join(' · ');
+}
+
+function getAudioSummary(video: VideoFileRecord): {before: string; after: string} {
+  const audioStreams = video.streams.filter((s) => s.codec_type === 'audio');
+  const before =
+    audioStreams.length > 0
+      ? audioStreams
+          .slice(0, 2)
+          .map((a) => `${a.codec_name.toUpperCase()}${a.channels ? ` ${a.channels}ch` : ''}`)
+          .join(' + ')
+      : 'No audio';
+  if (video.roku_status === 'DIRECT_PLAY_READY') {
+    return {before, after: 'Direct Play'};
+  }
+  if (video.is_foreign_film) {
+    return {before, after: `${video.origin_lang.toUpperCase()} Protected + AC3/AAC`};
+  }
+  return {before, after: 'AC3 5.1 + AAC 2.0'};
+}
+
+function rokuStatusMeta(status: VideoFileRecord['roku_status']): {
   label: string;
-  toneClass: string;
+  tone: 'success' | 'warning' | 'danger' | 'neutral';
 } {
-  if (status === 'connected') {
-    return {label: 'Connected', toneClass: 'text-success'};
-  }
-  if (status === 'unreachable') {
-    return {label: 'Unreachable', toneClass: 'text-danger'};
-  }
-  return {label: 'Unconfigured', toneClass: 'text-muted-foreground'};
-}
-
-function MountRow({
-  label,
-  purpose,
-  info,
-}: {
-  label: string;
-  purpose: string;
-  info: RootSpaceInfo | undefined;
-}) {
-  return (
-    <tr className="align-top">
-      <td className="py-3 pl-4 pr-3 font-medium text-foreground whitespace-nowrap">
-        {label}
-      </td>
-      <td className="py-3 px-3 font-mono text-[12px] text-foreground-secondary break-all">
-        {info?.path ?? '—'}
-      </td>
-      <td className="py-3 px-3 text-[12px] text-muted-foreground">{purpose}</td>
-      <td className="py-3 px-3 text-right font-mono text-[12px] tabular-nums text-foreground whitespace-nowrap">
-        {formatGb(info?.free_space_gb)}
-      </td>
-      <td className="py-3 pl-3 pr-4 text-right text-[12px] whitespace-nowrap">
-        {info?.exists ? (
-          <span className={info.writable ? 'text-success font-medium' : 'text-warning font-medium'}>
-            {info.writable ? 'Read-Write' : 'Read-Only'}
-          </span>
-        ) : (
-          <span className="text-muted-foreground">Absent</span>
-        )}
-      </td>
-    </tr>
-  );
+  if (status === 'DIRECT_PLAY_READY') return {label: 'Direct Play Ready', tone: 'success'};
+  if (status === 'REMUX_AUDIO_ONLY') return {label: 'Needs Remux', tone: 'warning'};
+  if (status === 'REVIEW_REQUIRED') return {label: 'Review Required', tone: 'warning'};
+  return {label: 'Video Transcode', tone: 'danger'};
 }
 
 export function VideoHubOverview({
   systemInfo,
-  loading,
-  refreshing,
-  onRefresh,
+  runtimeSettings,
+  searchQuery,
+  uploading,
+  uploadProgress,
+  refreshToken,
+  onFilesSelected,
+  onOpenPlanner,
+  onRuntimeSettingsUpdated,
+  onJobsChanged,
+  onRefreshSystemInfo,
+  onNotify,
 }: VideoHubOverviewProps) {
-  const moviesRoot = systemInfo?.roots.movies;
-  const tvRoot = systemInfo?.roots.tv;
-  const stagingRoot = systemInfo?.roots.staging;
-  const ffmpeg = systemInfo?.binaries.ffmpeg;
-  const ffprobe = systemInfo?.binaries.ffprobe;
-  const defaults = systemInfo?.defaults;
+  const [videos, setVideos] = useState<VideoFileRecord[]>([]);
+  const [counts, setCounts] = useState<{
+    by_status: Record<string, number>;
+    foreign_total: number;
+  }>({by_status: {}, foreign_total: 0});
+  const [events, setEvents] = useState<ArrWebhookEventRecord[]>([]);
+  const [filter, setFilter] = useState<VideoFilterId>('ALL');
+  const [selectedIds, setSelectedIds] = useState<Set<number>>(() => new Set());
+  const [loading, setLoading] = useState(true);
+  const [scanning, setScanning] = useState(false);
+  const [syncingArr, setSyncingArr] = useState(false);
+  const [queueingBatch, setQueueingBatch] = useState(false);
+  const [copiedKey, setCopiedKey] = useState<string | null>(null);
 
-  const integrations: Array<{
-    name: string;
-    role: string;
-    data: IntegrationStatusInfo | undefined;
-  }> = [
+  const loadData = useCallback(async () => {
+    setLoading(true);
+    try {
+      const [libRes, evRes] = await Promise.all([
+        fetchVideoLibrary({
+          status:
+            filter !== 'ALL' && filter !== 'FOREIGN' ? filter : undefined,
+          foreign: filter === 'FOREIGN' ? true : undefined,
+          q: searchQuery.startsWith('/') ? '' : searchQuery,
+        }),
+        fetchArrEvents(20).catch(() => ({items: [], total: 0})),
+      ]);
+      setVideos(libRes.items);
+      setCounts({
+        by_status: libRes.counts.by_status,
+        foreign_total: libRes.counts.foreign_total,
+      });
+      setEvents(evRes.items);
+    } catch (err) {
+      onNotify(err instanceof Error ? err.message : 'Unable to load video catalog', 'danger');
+    } finally {
+      setLoading(false);
+    }
+  }, [filter, searchQuery, onNotify]);
+
+  useEffect(() => {
+    void loadData();
+  }, [loadData, refreshToken]);
+
+  const handleScan = async () => {
+    setScanning(true);
+    try {
+      const res = await scanVideoLibraries('all', false);
+      onNotify(`Scanned ${res.total_scanned} video files (${res.foreign_count} foreign protected)`, 'success');
+      await loadData();
+      onRefreshSystemInfo();
+    } catch (err) {
+      onNotify(err instanceof Error ? err.message : 'Video scan failed', 'danger');
+    } finally {
+      setScanning(false);
+    }
+  };
+
+  const handleSyncArr = async () => {
+    setSyncingArr(true);
+    try {
+      const res = await syncArrLibraries();
+      const total =
+        res.radarr.synced_movies + res.sonarr.synced_episodes + res.sonarr.synced_series;
+      onNotify(`Arr sync complete (${total} records linked)`, 'success');
+      await loadData();
+      onRefreshSystemInfo();
+    } catch (err) {
+      onNotify(err instanceof Error ? err.message : 'Arr sync failed', 'danger');
+    } finally {
+      setSyncingArr(false);
+    }
+  };
+
+  const handleQueueSelected = async () => {
+    const ids = Array.from(selectedIds);
+    if (ids.length === 0) return;
+    setQueueingBatch(true);
+    try {
+      const res = await enqueueVideoJobs({video_file_ids: ids});
+      onNotify(`Queued ${res.enqueued} video remux job(s)`, 'success');
+      setSelectedIds(new Set());
+      onJobsChanged();
+    } catch (err) {
+      onNotify(err instanceof Error ? err.message : 'Failed to queue selected videos', 'danger');
+    } finally {
+      setQueueingBatch(false);
+    }
+  };
+
+  const handleCopyWebhook = async (key: string, url: string) => {
+    try {
+      await navigator.clipboard.writeText(url);
+      setCopiedKey(key);
+      window.setTimeout(() => setCopiedKey(null), 1600);
+    } catch {
+      onNotify('Copy failed; select URL manually', 'info');
+    }
+  };
+
+  const handleToggleAutoRemux = async (next: boolean) => {
+    try {
+      const updated = await patchRuntimeSettings({arr_auto_remux_on_import: next});
+      onRuntimeSettingsUpdated(updated);
+      onNotify(
+        next ? 'Auto-Remux Audio on Import enabled' : 'Auto-Remux Audio on Import paused',
+        'info',
+      );
+    } catch (err) {
+      onNotify(err instanceof Error ? err.message : 'Failed to update setting', 'danger');
+    }
+  };
+
+  const toggleSelect = (id: number) => {
+    setSelectedIds((prev) => {
+      const next = new Set(prev);
+      if (next.has(id)) next.delete(id);
+      else next.add(id);
+      return next;
+    });
+  };
+
+  const totalVideos = useMemo(
+    () =>
+      Object.values(counts.by_status).reduce((acc, n) => acc + n, 0),
+    [counts.by_status],
+  );
+
+  const filterOptions: Array<{id: VideoFilterId; label: string; count?: number}> = [
+    {id: 'ALL', label: 'All', count: totalVideos},
+    {id: 'REMUX_AUDIO_ONLY', label: 'Needs Remux', count: counts.by_status.REMUX_AUDIO_ONLY || 0},
+    {id: 'FOREIGN', label: 'Foreign Protected', count: counts.foreign_total || 0},
+    {id: 'REVIEW_REQUIRED', label: 'Review Required', count: counts.by_status.REVIEW_REQUIRED || 0},
     {
-      name: 'Radarr',
-      role: 'Authoritative movie origin language, TMDB IDs & import webhooks',
-      data: systemInfo?.integrations.radarr,
+      id: 'VIDEO_TRANSCODE_NEEDED',
+      label: 'Video Transcode',
+      count: counts.by_status.VIDEO_TRANSCODE_NEEDED || 0,
     },
     {
-      name: 'Sonarr',
-      role: 'Authoritative series origin language, TVDB IDs & episode webhooks',
-      data: systemInfo?.integrations.sonarr,
-    },
-    {
-      name: 'Jellyfin',
-      role: 'Post-swap library refresh & fallback NFO/API metadata lookup',
-      data: systemInfo?.integrations.jellyfin,
+      id: 'DIRECT_PLAY_READY',
+      label: 'Direct Play Ready',
+      count: counts.by_status.DIRECT_PLAY_READY || 0,
     },
   ];
 
+  const radarrWebhook = 'http://music-curator:3090/api/webhooks/radarr';
+  const sonarrWebhook = 'http://music-curator:3090/api/webhooks/sonarr';
+
   return (
-    <section aria-label="Movies and TV runtime workspace" className="space-y-8">
-      {/* Header */}
-      <div className="flex flex-wrap items-end justify-between gap-4 border-b border-border pb-5">
-        <div className="space-y-1.5">
+    <section aria-label="Movies and TV workspace" className="space-y-5">
+      {/* Header & CommandBar */}
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div>
           <h1 className="text-[22px] font-semibold tracking-tight text-foreground">
             Movies &amp; TV
           </h1>
-          <p className="text-[14px] text-muted-foreground max-w-[70ch]">
-            Dedicated video runtime for Roku Direct Play compatibility, lossless audio remuxing,
-            Foreign Film Protection, and live Radarr + Sonarr intake — separated cleanly from Music workflows.
+          <p className="text-[13px] text-muted-foreground mt-0.5">
+            Roku Direct Play inspector, Foreign-Film shield, interactive stream planner, and Radarr/Sonarr feed.
           </p>
         </div>
 
-        <button
-          type="button"
-          onClick={onRefresh}
-          disabled={loading || refreshing}
-          className="inline-flex items-center gap-2 border border-border bg-background px-3.5 py-2 text-[12px] font-medium text-foreground hover:border-border-strong transition-colors whitespace-nowrap shrink-0 cursor-pointer disabled:opacity-50"
-        >
-          <RefreshCw
-            className={cn('h-3.5 w-3.5', (loading || refreshing) && 'animate-spin')}
-            aria-hidden="true"
-          />
-          <span>{refreshing ? 'Checking Runtime…' : 'Refresh Runtime'}</span>
-        </button>
-      </div>
+        <div className="flex flex-wrap items-center gap-2">
+          <button
+            type="button"
+            disabled={scanning}
+            onClick={() => void handleScan()}
+            className="fluent-btn-secondary h-[34px] px-3 text-[12px] font-medium inline-flex items-center gap-1.5 whitespace-nowrap cursor-pointer disabled:opacity-50"
+          >
+            <ScanSearch className={cn('h-3.5 w-3.5', scanning && 'animate-spin')} aria-hidden="true" />
+            <span>{scanning ? 'Scanning…' : 'Scan Movies & TV'}</span>
+          </button>
 
-      {/* Video & Staging Headroom Strip */}
-      <div className="archival-card grid grid-cols-2 bg-surface sm:grid-cols-4 divide-y sm:divide-y-0 sm:divide-x divide-border-side">
-        <div className="px-4 py-3.5 space-y-1">
-          <p className="text-[12px] text-muted-foreground">Movies Free (D:)</p>
-          <p className="font-mono text-[20px] font-medium tabular-nums text-foreground">
-            {loading ? '—' : formatGb(moviesRoot?.free_space_gb)}
-          </p>
-          <p className="text-[11px] text-muted-foreground font-mono">
-            {moviesRoot?.path ?? '/media/movies'}
-          </p>
-        </div>
-        <div className="px-4 py-3.5 space-y-1">
-          <p className="text-[12px] text-muted-foreground">TV Free (D:)</p>
-          <p className="font-mono text-[20px] font-medium tabular-nums text-foreground">
-            {loading ? '—' : formatGb(tvRoot?.free_space_gb)}
-          </p>
-          <p className="text-[11px] text-muted-foreground font-mono">
-            {tvRoot?.path ?? '/media/tv'}
-          </p>
-        </div>
-        <div className="px-4 py-3.5 space-y-1">
-          <p className="text-[12px] text-muted-foreground">Staging Headroom (C:)</p>
-          <p className="font-mono text-[20px] font-medium tabular-nums text-foreground">
-            {loading ? '—' : formatGb(stagingRoot?.free_space_gb)}
-          </p>
-          <p className="text-[11px] text-muted-foreground font-mono tabular-nums">
-            Threshold {defaults?.min_free_space_multiplier ?? 1.15}× source size
-          </p>
-        </div>
-        <div className="px-4 py-3.5 space-y-1">
-          <p className="text-[12px] text-muted-foreground">FFmpeg / FFprobe</p>
-          <p className="font-mono text-[20px] font-medium tabular-nums text-foreground">
-            {loading
-              ? '—'
-              : ffmpeg?.available && ffprobe?.available
-                ? 'Ready'
-                : 'Container Only'}
-          </p>
-          <p className="text-[11px] text-muted-foreground">
-            {ffmpeg?.available ? 'Bundled on PATH' : 'Bundled in Docker runtime'}
-          </p>
+          <button
+            type="button"
+            disabled={syncingArr}
+            onClick={() => void handleSyncArr()}
+            className="fluent-btn-secondary h-[34px] px-3 text-[12px] font-medium inline-flex items-center gap-1.5 whitespace-nowrap cursor-pointer disabled:opacity-50"
+          >
+            <RefreshCw className={cn('h-3.5 w-3.5', syncingArr && 'animate-spin')} aria-hidden="true" />
+            <span>{syncingArr ? 'Syncing…' : 'Sync Arr'}</span>
+          </button>
+
+          <button
+            type="button"
+            disabled={selectedIds.size === 0 || queueingBatch}
+            onClick={() => void handleQueueSelected()}
+            className="fluent-btn-primary h-[34px] px-3.5 text-[12px] inline-flex items-center gap-1.5 whitespace-nowrap cursor-pointer disabled:opacity-45"
+          >
+            <Play className="h-3.5 w-3.5" aria-hidden="true" />
+            <span>
+              {queueingBatch ? 'Queueing…' : `Queue Selected (${selectedIds.size})`}
+            </span>
+          </button>
         </div>
       </div>
 
-      {/* Video Storage Mounts Table */}
-      <div className="space-y-3">
-        <div className="flex items-baseline justify-between gap-4">
-          <h2 className="text-[15px] font-medium text-foreground">
-            Video &amp; Staging Mounts
-          </h2>
-          <span className="text-[12px] text-muted-foreground">
-            Auto-routes remux temp &amp; .orig backups to /staging when media drive headroom &lt; 1.15×
-          </span>
-        </div>
+      {/* Compact Dropzone */}
+      <MediaDropzone
+        variant="compact"
+        uploading={uploading}
+        progress={uploadProgress}
+        onFilesSelected={onFilesSelected}
+      />
 
-        <div className="border border-border-side bg-background overflow-x-auto">
-          <table className="w-full border-collapse text-left text-[13px]">
-            <thead>
-              <tr className="border-b border-border bg-surface text-[12px] text-muted-foreground">
-                <th className="py-2.5 pl-4 pr-3 font-medium">Mount</th>
-                <th className="py-2.5 px-3 font-medium">Container Path</th>
-                <th className="py-2.5 px-3 font-medium">Purpose</th>
-                <th className="py-2.5 px-3 text-right font-medium">Free Space</th>
-                <th className="py-2.5 pl-3 pr-4 text-right font-medium">Access</th>
-              </tr>
-            </thead>
-            <tbody className="divide-y divide-border">
-              <MountRow
-                label="Movies Library"
-                purpose="Jellyfin + Radarr + Roku Direct Play"
-                info={moviesRoot}
-              />
-              <MountRow
-                label="TV Library"
-                purpose="Jellyfin + Sonarr + Roku Direct Play"
-                info={tvRoot}
-              />
-              <MountRow
-                label="Staging Drive"
-                purpose="Temp remux workspace & .orig rollback backups"
-                info={stagingRoot}
-              />
-            </tbody>
-          </table>
-        </div>
+      {/* Segmented Status Filters */}
+      <div className="overflow-x-auto pb-1">
+        <FluentSegmentedControl
+          options={filterOptions}
+          value={filter}
+          onChange={setFilter}
+          ariaLabel="Filter videos by Roku compatibility"
+        />
       </div>
 
-      {/* Radarr, Sonarr & Jellyfin Local Integrations */}
-      <div className="space-y-3">
-        <div className="flex items-baseline justify-between gap-4">
-          <h2 className="text-[15px] font-medium text-foreground">
-            Local Media Server Integrations
-          </h2>
-          <span className="text-[12px] text-muted-foreground font-mono tabular-nums">
-            Auto-remux on import: {defaults?.arr_auto_remux_on_import ? 'Enabled' : 'Off (inspect & plan only)'}
-          </span>
-        </div>
+      {/* Video Inspector Table */}
+      <div className="fluent-card overflow-hidden">
+        {loading ? (
+          <div className="p-6 text-[13px] text-muted-foreground">Loading video inspector…</div>
+        ) : videos.length === 0 ? (
+          <div className="px-6 py-10 text-center space-y-3">
+            <Film className="h-8 w-8 text-muted-foreground mx-auto" aria-hidden="true" />
+            <div className="space-y-1">
+              <p className="text-[14px] font-medium text-foreground">
+                No inspected videos match this filter
+              </p>
+              <p className="text-[12px] text-muted-foreground">
+                Drop an MKV/MP4 file above or run a Movies &amp; TV library scan.
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={() => void handleScan()}
+              className="fluent-btn-primary h-[34px] px-4 text-[12px] cursor-pointer"
+            >
+              Scan Movies &amp; TV
+            </button>
+          </div>
+        ) : (
+          <div className="overflow-x-auto">
+            <table className="w-full text-left border-collapse text-[13px]">
+              <thead>
+                <tr className="border-b border-border text-[12px] text-muted-foreground">
+                  <th className="py-2.5 pl-4 pr-2 w-10">
+                    <span className="sr-only">Select</span>
+                  </th>
+                  <th className="py-2.5 px-3 font-medium">Title · Size · Resolution</th>
+                  <th className="py-2.5 px-3 font-medium">Roku Status</th>
+                  <th className="py-2.5 px-3 font-medium">Origin / Shield</th>
+                  <th className="py-2.5 px-3 font-medium">Audio Plan</th>
+                  <th className="py-2.5 pl-3 pr-4 text-right font-medium">Action</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-border">
+                {videos.map((video) => {
+                  const selected = selectedIds.has(video.id);
+                  const st = rokuStatusMeta(video.roku_status);
+                  const audio = getAudioSummary(video);
+                  const selectable = video.roku_status === 'REMUX_AUDIO_ONLY';
+                  return (
+                    <tr key={video.id} className="hover:bg-[var(--fluent-layer-1-hover)]">
+                      <td className="py-3 pl-4 pr-2 align-middle">
+                        <button
+                          type="button"
+                          role="checkbox"
+                          aria-checked={selected}
+                          aria-label={`Select ${video.title}`}
+                          disabled={!selectable}
+                          onClick={() => toggleSelect(video.id)}
+                          className={cn(
+                            'h-5 w-5 rounded-[5px] border inline-flex items-center justify-center transition-colors cursor-pointer disabled:opacity-30 disabled:cursor-not-allowed',
+                            selected
+                              ? 'bg-[var(--fluent-accent)] border-[var(--fluent-accent)] text-[var(--fluent-accent-fg)]'
+                              : 'border-border-strong bg-transparent',
+                          )}
+                        >
+                          {selected && <Check className="h-3.5 w-3.5" aria-hidden="true" />}
+                        </button>
+                      </td>
 
-        <div className="border border-border-side bg-background overflow-x-auto">
-          <table className="w-full border-collapse text-left text-[13px]">
-            <thead>
-              <tr className="border-b border-border bg-surface text-[12px] text-muted-foreground">
-                <th className="py-2.5 pl-4 pr-3 font-medium">Service</th>
-                <th className="py-2.5 px-3 font-medium">Host</th>
-                <th className="py-2.5 px-3 font-medium">Role in Video Pipeline</th>
-                <th className="py-2.5 px-3 font-medium">Detail</th>
-                <th className="py-2.5 pl-3 pr-4 text-right font-medium">Status</th>
-              </tr>
-            </thead>
-            <tbody className="divide-y divide-border">
-              {integrations.map((item) => {
-                const st = statusMeta(item.data?.status);
-                return (
-                  <tr key={item.name} className="align-top">
-                    <td className="py-3 pl-4 pr-3 font-medium text-foreground whitespace-nowrap">
-                      {item.name}
-                    </td>
-                    <td className="py-3 px-3 font-mono text-[12px] text-foreground-secondary whitespace-nowrap">
-                      {item.data?.url_host ?? '—'}
-                    </td>
-                    <td className="py-3 px-3 text-[12px] text-muted-foreground">
-                      {item.role}
-                    </td>
-                    <td className="py-3 px-3 text-[12px] text-muted-foreground">
-                      {item.data?.detail ?? '—'}
-                    </td>
-                    <td className="py-3 pl-3 pr-4 text-right whitespace-nowrap">
-                      <span className={cn('text-[12px] font-medium', st.toneClass)}>
-                        {st.label}
+                      <td className="py-3 px-3 min-w-[220px]">
+                        <div className="font-medium text-foreground">
+                          {video.title}
+                          {video.year ? (
+                            <span className="text-muted-foreground font-normal ml-1.5 fluent-tabular">
+                              ({video.year})
+                            </span>
+                          ) : null}
+                        </div>
+                        <div className="text-[11px] text-muted-foreground fluent-tabular mt-0.5">
+                          {formatBytes(video.size_bytes)} · {getResolutionHdr(video)}
+                          {video.source === 'intake' ? ' · Intake' : ''}
+                        </div>
+                      </td>
+
+                      <td className="py-3 px-3 whitespace-nowrap">
+                        <FluentStatusBadge tone={st.tone}>{st.label}</FluentStatusBadge>
+                      </td>
+
+                      <td className="py-3 px-3 whitespace-nowrap">
+                        {video.is_foreign_film ? (
+                          <FluentStatusBadge tone="info">
+                            <Shield className="h-3 w-3" aria-hidden="true" />
+                            <span>
+                              {video.origin_lang_name} ({video.origin_source})
+                            </span>
+                          </FluentStatusBadge>
+                        ) : (
+                          <span className="text-[12px] text-muted-foreground">
+                            {video.origin_lang_name} · {video.origin_source}
+                          </span>
+                        )}
+                      </td>
+
+                      <td className="py-3 px-3 text-[12px] whitespace-nowrap">
+                        <span className="text-muted-foreground">{audio.before}</span>
+                        <span className="mx-1.5 text-muted-foreground" aria-hidden="true">
+                          -&gt;
+                        </span>
+                        <span className="text-foreground font-medium">{audio.after}</span>
+                      </td>
+
+                      <td className="py-3 pl-3 pr-4 text-right whitespace-nowrap">
+                        <button
+                          type="button"
+                          onClick={() => onOpenPlanner(video)}
+                          className="fluent-btn-secondary h-[30px] px-3 text-[12px] font-medium inline-flex items-center gap-1.5 cursor-pointer"
+                        >
+                          <SlidersHorizontal className="h-3.5 w-3.5" aria-hidden="true" />
+                          <span>Plan / Remux</span>
+                        </button>
+                      </td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          </div>
+        )}
+      </div>
+
+      {/* Collapsible Radarr & Sonarr Integration Expander */}
+      <FluentExpander
+        title="Radarr & Sonarr Webhooks and Imports"
+        subtitle="Webhook endpoints, connection tests, auto-remux policy, and recent import events"
+        icon={Webhook}
+        badge={
+          <FluentStatusBadge
+            tone={
+              systemInfo?.integrations.radarr.status === 'connected' ||
+              systemInfo?.integrations.sonarr.status === 'connected'
+                ? 'success'
+                : 'neutral'
+            }
+          >
+            {events.length} recent
+          </FluentStatusBadge>
+        }
+      >
+        <div className="space-y-4">
+          <div className="grid grid-cols-1 lg:grid-cols-2 gap-3">
+            {[
+              {key: 'radarr', label: 'Radarr Webhook URL', url: radarrWebhook},
+              {key: 'sonarr', label: 'Sonarr Webhook URL', url: sonarrWebhook},
+            ].map((hook) => (
+              <div key={hook.key} className="fluent-card p-3 space-y-1.5">
+                <div className="text-[12px] font-medium text-foreground">{hook.label}</div>
+                <div className="flex items-center gap-2">
+                  <code className="fluent-input flex-1 px-2.5 py-1.5 text-[11px] font-mono truncate">
+                    {hook.url}
+                  </code>
+                  <button
+                    type="button"
+                    onClick={() => void handleCopyWebhook(hook.key, hook.url)}
+                    className="fluent-btn-secondary h-[30px] px-2.5 text-[11px] inline-flex items-center gap-1 cursor-pointer shrink-0"
+                  >
+                    {copiedKey === hook.key ? (
+                      <Check className="h-3.5 w-3.5 text-[var(--fluent-success)]" aria-hidden="true" />
+                    ) : (
+                      <Copy className="h-3.5 w-3.5" aria-hidden="true" />
+                    )}
+                    <span>{copiedKey === hook.key ? 'Copied' : 'Copy'}</span>
+                  </button>
+                </div>
+              </div>
+            ))}
+          </div>
+
+          <div className="fluent-card p-3.5 flex flex-wrap items-center justify-between gap-4">
+            <FluentToggleSwitch
+              checked={Boolean(runtimeSettings?.arr_auto_remux_on_import)}
+              onChange={(next) => void handleToggleAutoRemux(next)}
+              label="Auto-Remux Audio on Import"
+              description="Automatically queue Roku audio remux when Radarr/Sonarr imports a new file."
+              className="flex-1 min-w-[260px]"
+            />
+            <button
+              type="button"
+              onClick={onRefreshSystemInfo}
+              className="fluent-btn-secondary h-[32px] px-3 text-[12px] font-medium whitespace-nowrap cursor-pointer"
+            >
+              Test Arr Connections
+            </button>
+          </div>
+
+          {events.length > 0 && (
+            <div className="space-y-1.5">
+              <div className="text-[12px] font-semibold text-foreground">Recent Imports</div>
+              <div className="divide-y divide-border fluent-card overflow-hidden text-[12px]">
+                {events.slice(0, 8).map((ev) => (
+                  <div
+                    key={ev.id}
+                    className="px-3 py-2 flex flex-wrap items-center justify-between gap-2"
+                  >
+                    <div className="min-w-0">
+                      <span className="font-medium text-foreground">
+                        {ev.title || ev.file_path || ev.event_type}
                       </span>
-                    </td>
-                  </tr>
-                );
-              })}
-            </tbody>
-          </table>
+                      <span className="text-muted-foreground ml-2 uppercase text-[11px]">
+                        {ev.source} · {ev.event_type}
+                      </span>
+                    </div>
+                    <FluentStatusBadge tone={ev.status === 'processed' ? 'success' : 'neutral'}>
+                      {ev.action_taken || ev.status}
+                    </FluentStatusBadge>
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
         </div>
-      </div>
-
-      {/* Video Pipeline Readiness */}
-      <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
-        <div className="archival-card bg-surface p-5 space-y-2">
-          <div className="flex items-baseline justify-between gap-2">
-            <h3 className="text-[14px] font-medium text-foreground">
-              Roku Compatibility Inspector &amp; Foreign Film Shield
-            </h3>
-            <span className="font-mono text-[12px] text-muted-foreground">Pass 4</span>
-          </div>
-          <p className="text-[13px] text-muted-foreground leading-relaxed">
-            SQLite tables (<code className="font-mono text-[12px]">video_files</code>,{' '}
-            <code className="font-mono text-[12px]">video_streams</code>,{' '}
-            <code className="font-mono text-[12px]">arr_webhook_events</code>) are provisioned and ready
-            for ffprobe codec inspection, Radarr/Sonarr original-language sync, and automatic foreign-audio protection.
-          </p>
-        </div>
-
-        <div className="archival-card bg-surface p-5 space-y-2">
-          <div className="flex items-baseline justify-between gap-2">
-            <h3 className="text-[14px] font-medium text-foreground">
-              Lossless Remux Worker &amp; Staging Swap
-            </h3>
-            <span className="font-mono text-[12px] text-muted-foreground">Pass 5</span>
-          </div>
-          <p className="text-[13px] text-muted-foreground leading-relaxed">
-            Queue ledger (<code className="font-mono text-[12px]">video_jobs</code>) and{' '}
-            <code className="font-mono text-[12px]">/staging</code> preflight monitoring are online for
-            lossless <code className="font-mono text-[12px]">-c:v copy</code> remuxes delivering AC3/EAC3 5.1 + AAC 2.0 stereo with 1-click rollback.
-          </p>
-        </div>
-      </div>
+      </FluentExpander>
     </section>
   );
 }

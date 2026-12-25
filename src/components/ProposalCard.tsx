@@ -4,6 +4,7 @@ import {useEffect, useRef, useState} from 'react';
 import type {ProposalPatchPayload, ProposalRecord} from '../lib/api';
 import {createSpecularHandlers} from '../lib/specular-fx';
 import {cn} from '../lib/utils';
+import {FluentToggleSwitch} from './FluentControls';
 import {TagDiffTable} from './TagDiffTable';
 
 const actionButtonVariants = cva(
@@ -433,17 +434,12 @@ export function ProposalCard({
               )}
 
               <div className="flex flex-wrap items-center justify-between gap-3">
-                <label className="inline-flex items-center gap-2 text-[12px] text-foreground-secondary cursor-pointer">
-                  <input
-                    type="checkbox"
-                    checked={saveAlias}
-                    onChange={(e) => setSaveAlias(e.target.checked)}
-                    className="h-3.5 w-3.5 accent-foreground"
-                  />
-                  <span>
-                    Save observed variants to Canonical Aliases for future scans
-                  </span>
-                </label>
+                <FluentToggleSwitch
+                  checked={saveAlias}
+                  onChange={setSaveAlias}
+                  label="Save observed variants to Canonical Aliases"
+                  className="gap-3"
+                />
 
                 <div className="flex items-center gap-2">
                   <button

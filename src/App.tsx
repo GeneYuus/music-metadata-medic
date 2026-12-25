@@ -1,458 +1,727 @@
-import {useCallback, useEffect, useState} from 'react';
-import {Layout} from './components/Layout';
-import {SyncStatusBar} from './components/SyncStatusBar';
-import {TopBar, type AppSection, type MusicView} from './components/TopBar';
+import {CheckCircle2, Info, X, XCircle} from 'lucide-react';
+import {useCallback, useEffect, useRef, useState} from 'react';
+import {AudioQuickFixFlyout} from './components/AudioQuickFixFlyout';
+import {FluentSegmentedControl} from './components/FluentControls';
+import {FluentNavShell, type HubSection} from './components/FluentNavShell';
+import {
+  GlobalDragOverlay,
+  MediaDropzone,
+  type ActiveUploadProgress,
+} from './components/MediaDropzone';
+import {TopBar} from './components/TopBar';
+import {VideoPlanDrawer} from './components/VideoPlanDrawer';
 import {useTheme} from './hooks/use-theme';
 import {
-  fetchAuditAlbums,
-  fetchAuditArtists,
   fetchAuditSummary,
+  fetchIntakeItems,
+  fetchMusicAuditFindings,
   fetchMusicFolders,
   fetchProposals,
-  fetchScanStatus,
+  fetchRuntimeSettings,
+  fetchSyncStatus,
   fetchSystemInfo,
+  fetchVideoJobs,
+  fetchVideoLibrary,
+  fetchVideoPlan,
+  inspectIntakePath,
+  markControl4Scanned,
+  runMusicAudit,
+  scanVideoLibraries,
+  syncArrLibraries,
+  triggerJellyfinRefreshScope,
   triggerMusicSovereigntyScan,
   triggerScan,
-  type AlbumBlock,
-  type ArtistChannel,
+  uploadIntakeFileWithProgress,
   type AuditSummary,
-  type FilterType,
   type FolderRoleFilter,
+  type IntakeInspectResponse,
+  type IntakeItemRecord,
   type MusicFoldersResponse,
   type MusicScanResponse,
   type ProposalCounts,
-  type ScanRunStatus,
+  type RuntimeSettingsRecord,
+  type SyncStatusResponse,
   type SystemInfoResponse,
+  type VideoFileRecord,
 } from './lib/api';
 import {cn} from './lib/utils';
 import {Aliases} from './pages/Aliases';
-import {AuditOverview, type AuditSubView} from './pages/AuditOverview';
+import {DiscNormalizerView} from './pages/DiscNormalizerView';
 import {ExecuteBatch} from './pages/ExecuteBatch';
 import {FoldersExplorer} from './pages/FoldersExplorer';
-import {History} from './pages/History';
+import {IntakeHub} from './pages/IntakeHub';
+import {JobsAndRollback} from './pages/JobsAndRollback';
+import {MusicAnomalyAuditor} from './pages/MusicAnomalyAuditor';
+import {SettingsIntegrations} from './pages/SettingsIntegrations';
 import {TriageQueue} from './pages/TriageQueue';
 import {VideoHubOverview} from './pages/VideoHubOverview';
 
+type MusicTabId = 'folders' | 'auditor' | 'discs' | 'triage' | 'apply' | 'aliases';
+
+interface ToastState {
+  id: number;
+  message: string;
+  tone: 'success' | 'danger' | 'info';
+}
+
 export default function App() {
-  const {mode, resolvedTheme, setMode} = useTheme();
+  const {mode, toggleTheme} = useTheme();
 
-  // Top-level functional separation: Music vs. Movies & TV
-  const [activeSection, setActiveSection] = useState<AppSection>('music');
-  const [musicView, setMusicView] = useState<MusicView>('folders');
-  const [auditSubView, setAuditSubView] = useState<AuditSubView>('anomalies');
-  const [activeFilter, setActiveFilter] = useState<FilterType>('all');
-  const [searchQuery, setSearchQuery] = useState('');
-  const [debouncedQuery, setDebouncedQuery] = useState('');
+  // Confirmed launch behavior: Always open directly on Intake & Hub
+  const [activeSection, setActiveSection] = useState<HubSection>('intake');
+  const [musicTab, setMusicTab] = useState<MusicTabId>('folders');
 
-  // Pass 1: System Info & Music Folder Sovereignty state
+  // Global search / quick path input
+  const [globalSearch, setGlobalSearch] = useState('');
+  const [debouncedSearch, setDebouncedSearch] = useState('');
+  const [inspectingPath, setInspectingPath] = useState(false);
+
+  // Core runtime & sync state
   const [systemInfo, setSystemInfo] = useState<SystemInfoResponse | null>(null);
-  const [systemLoading, setSystemLoading] = useState(true);
-  const [systemRefreshing, setSystemRefreshing] = useState(false);
+  const [syncStatus, setSyncStatus] = useState<SyncStatusResponse | null>(null);
+  const [runtimeSettings, setRuntimeSettings] = useState<RuntimeSettingsRecord | null>(null);
+  const [summary, setSummary] = useState<AuditSummary | null>(null);
 
+  // Music Folder Sovereignty & counts
   const [folderRoleFilter, setFolderRoleFilter] = useState<FolderRoleFilter>('ALL');
   const [folderSearch, setFolderSearch] = useState('');
-  const [debouncedFolderSearch, setDebouncedFolderSearch] = useState('');
   const [foldersResponse, setFoldersResponse] = useState<MusicFoldersResponse | null>(null);
   const [lastMusicScan, setLastMusicScan] = useState<MusicScanResponse | null>(null);
   const [foldersLoading, setFoldersLoading] = useState(true);
-  const [musicScanning, setMusicScanning] = useState(false);
-
-  // Music Audit / Triage / Apply state
-  const [summary, setSummary] = useState<AuditSummary | null>(null);
-  const [scanStatus, setScanStatus] = useState<ScanRunStatus | null>(null);
-  const [artists, setArtists] = useState<ArtistChannel[]>([]);
-  const [albums, setAlbums] = useState<AlbumBlock[]>([]);
   const [pendingProposalsCount, setPendingProposalsCount] = useState(0);
   const [readyToApplyCount, setReadyToApplyCount] = useState(0);
-  const [syncVersion, setSyncVersion] = useState(0);
+  const [musicFindingsCount, setMusicFindingsCount] = useState(0);
 
-  const [loadingInitial, setLoadingInitial] = useState(true);
-  const [loadingList, setLoadingList] = useState(false);
-  const [errorMessage, setErrorMessage] = useState<string | null>(null);
+  // Video & Jobs badge counts + refresh triggers
+  const [videoNeedsActionCount, setVideoNeedsActionCount] = useState(0);
+  const [activeJobsCount, setActiveJobsCount] = useState(0);
+  const [videoRefreshToken, setVideoRefreshToken] = useState(0);
 
-  const [expandedChannels, setExpandedChannels] = useState<Set<string>>(
-    () => new Set(),
-  );
-  const [expandedAlbums, setExpandedAlbums] = useState<Set<string>>(
-    () => new Set(),
-  );
+  // Intake items & multi-file batch queue flyout state
+  const [intakeItems, setIntakeItems] = useState<IntakeItemRecord[]>([]);
+  const [uploading, setUploading] = useState(false);
+  const [uploadProgress, setUploadProgress] = useState<ActiveUploadProgress | null>(null);
+  const [intakeBatch, setIntakeBatch] = useState<IntakeInspectResponse[]>([]);
+  const [activeBatchIdx, setActiveBatchIdx] = useState(0);
+  const [intakeFlyoutOpen, setIntakeFlyoutOpen] = useState(false);
 
-  // Debounce live search inputs
-  useEffect(() => {
-    const timer = window.setTimeout(() => {
-      setDebouncedQuery(searchQuery);
-    }, 150);
-    return () => window.clearTimeout(timer);
-  }, [searchQuery]);
+  // Direct library video planner drawer (when clicking Plan / Remux in Movies & TV)
+  const [libraryPlannerVideo, setLibraryPlannerVideo] = useState<VideoFileRecord | null>(null);
 
-  useEffect(() => {
-    const timer = window.setTimeout(() => {
-      setDebouncedFolderSearch(folderSearch);
-    }, 150);
-    return () => window.clearTimeout(timer);
-  }, [folderSearch]);
+  // Busy flags for 1-click actions
+  const [busyActions, setBusyActions] = useState<{
+    videoScan?: boolean;
+    musicScan?: boolean;
+    arrSync?: boolean;
+    musicAudit?: boolean;
+    jellyfinRefresh?: boolean;
+    control4Mark?: boolean;
+  }>({});
 
-  const loadSystemInfo = useCallback(async (isManual = false) => {
-    if (isManual) setSystemRefreshing(true);
-    else setSystemLoading(true);
-    try {
-      const info = await fetchSystemInfo();
-      setSystemInfo(info);
-    } catch {
-      // Keep last known system info; error banner handled by primary boot
-    } finally {
-      setSystemLoading(false);
-      setSystemRefreshing(false);
-    }
+  // Acrylic toast notifications
+  const [toast, setToast] = useState<ToastState | null>(null);
+  const toastTimerRef = useRef<number | null>(null);
+
+  const notify = useCallback((message: string, tone: 'success' | 'danger' | 'info' = 'info') => {
+    const id = Date.now();
+    setToast({id, message, tone});
+    if (toastTimerRef.current) window.clearTimeout(toastTimerRef.current);
+    toastTimerRef.current = window.setTimeout(() => {
+      setToast((curr) => (curr?.id === id ? null : curr));
+    }, 4200);
   }, []);
 
-  const loadFolders = useCallback(
-    async (role: FolderRoleFilter, query: string) => {
-      setFoldersLoading(true);
-      try {
-        const res = await fetchMusicFolders(role, query);
-        setFoldersResponse(res);
-      } catch (err) {
-        setErrorMessage(
-          err instanceof Error
-            ? err.message
-            : 'Unable to load music folder sovereignty tree',
-        );
-      } finally {
-        setFoldersLoading(false);
-      }
-    },
-    [],
-  );
+  useEffect(() => {
+    const timer = window.setTimeout(() => setDebouncedSearch(globalSearch), 150);
+    return () => window.clearTimeout(timer);
+  }, [globalSearch]);
 
-  const loadSummaryAndStatus = useCallback(async () => {
-    const [summaryRes, statusRes, proposalsRes] = await Promise.all([
-      fetchAuditSummary(),
-      fetchScanStatus(),
-      fetchProposals('pending', 'all', '').catch(() => null),
+  const loadSystemAndSync = useCallback(async () => {
+    const [info, sync, rt] = await Promise.all([
+      fetchSystemInfo().catch(() => null),
+      fetchSyncStatus().catch(() => null),
+      fetchRuntimeSettings().catch(() => null),
     ]);
-    setSummary(summaryRes);
-    setScanStatus(statusRes);
+    if (info) setSystemInfo(info);
+    if (sync) setSyncStatus(sync);
+    if (rt) setRuntimeSettings(rt);
+  }, []);
+
+  const loadBadgesAndCounts = useCallback(async () => {
+    const [videoRes, jobsRes, auditRes, proposalsRes, intakeRes, sumRes] = await Promise.all([
+      fetchVideoLibrary().catch(() => null),
+      fetchVideoJobs().catch(() => null),
+      fetchMusicAuditFindings({status: 'open', pageSize: 1}).catch(() => null),
+      fetchProposals('pending', 'all', '').catch(() => null),
+      fetchIntakeItems(25).catch(() => null),
+      fetchAuditSummary().catch(() => null),
+    ]);
+
+    if (videoRes) {
+      const remux = videoRes.counts.by_status.REMUX_AUDIO_ONLY || 0;
+      const review = videoRes.counts.by_status.REVIEW_REQUIRED || 0;
+      const transcode = videoRes.counts.by_status.VIDEO_TRANSCODE_NEEDED || 0;
+      setVideoNeedsActionCount(remux + review + transcode);
+    }
+    if (jobsRes) {
+      const active = (jobsRes.counts.queued || 0) + (jobsRes.counts.running || 0);
+      setActiveJobsCount(active);
+    }
+    if (auditRes) {
+      setMusicFindingsCount(auditRes.counts.by_status.open || 0);
+    }
     if (proposalsRes) {
       setPendingProposalsCount(proposalsRes.counts.pending);
-      setReadyToApplyCount(
-        proposalsRes.counts.approved + proposalsRes.counts.edited,
-      );
+      setReadyToApplyCount(proposalsRes.counts.approved + proposalsRes.counts.edited);
+    }
+    if (intakeRes) {
+      setIntakeItems(intakeRes.items);
+    }
+    if (sumRes) {
+      setSummary(sumRes);
     }
   }, []);
 
-  const loadCollections = useCallback(
-    async (filter: FilterType, query: string) => {
-      setLoadingList(true);
-      try {
-        const [artistsRes, albumsRes] = await Promise.all([
-          fetchAuditArtists(filter, query),
-          fetchAuditAlbums(filter, query),
-        ]);
-        setArtists(artistsRes.items);
-        setAlbums(albumsRes.items);
-        setErrorMessage(null);
-      } catch (err) {
-        setErrorMessage(
-          err instanceof Error
-            ? err.message
-            : 'Unable to load library audit data',
-        );
-      } finally {
-        setLoadingList(false);
-      }
-    },
-    [],
-  );
+  const loadFolders = useCallback(async (role: FolderRoleFilter, query: string) => {
+    setFoldersLoading(true);
+    try {
+      const res = await fetchMusicFolders(role, query);
+      setFoldersResponse(res);
+    } catch {
+      // handled gracefully by FoldersExplorer
+    } finally {
+      setFoldersLoading(false);
+    }
+  }, []);
 
-  // Initial load
+  // Boot load
   useEffect(() => {
-    let cancelled = false;
-    async function boot() {
-      setLoadingInitial(true);
-      try {
-        await Promise.all([
-          loadSystemInfo(false),
-          loadSummaryAndStatus(),
-          loadFolders('ALL', ''),
-        ]);
-        if (!cancelled) {
-          await loadCollections('all', '');
-        }
-      } catch (err) {
-        if (!cancelled) {
-          setErrorMessage(
-            err instanceof Error
-              ? err.message
-              : 'Unable to reach Media Medic API',
+    void Promise.all([loadSystemAndSync(), loadBadgesAndCounts(), loadFolders('ALL', '')]);
+  }, [loadSystemAndSync, loadBadgesAndCounts, loadFolders]);
+
+  // Light background badge poll for active jobs (3s when not on Jobs tab)
+  useEffect(() => {
+    if (activeSection === 'jobs') return undefined;
+    const timer = window.setInterval(() => {
+      void fetchVideoJobs()
+        .then((jobsRes) => {
+          setActiveJobsCount((jobsRes.counts.queued || 0) + (jobsRes.counts.running || 0));
+        })
+        .catch(() => {});
+    }, 3000);
+    return () => window.clearInterval(timer);
+  }, [activeSection]);
+
+  // Refetch Music folders on filter/search
+  useEffect(() => {
+    const q = folderSearch || (debouncedSearch.startsWith('/') ? '' : debouncedSearch);
+    void loadFolders(folderRoleFilter, q);
+  }, [folderRoleFilter, folderSearch, debouncedSearch, loadFolders]);
+
+  // Multi-file upload handler: streams files sequentially, opens flyout immediately with batch switcher
+  const handleFilesSelected = useCallback(
+    async (files: File[]) => {
+      if (files.length === 0 || uploading) return;
+      setUploading(true);
+      const uploadedBatch: IntakeInspectResponse[] = [];
+      let failedCount = 0;
+
+      for (let i = 0; i < files.length; i += 1) {
+        const file = files[i];
+        setUploadProgress({
+          filename: file.name,
+          fileIndex: i + 1,
+          totalFiles: files.length,
+          percent: 0,
+          mbps: 0,
+        });
+        try {
+          const result = await uploadIntakeFileWithProgress(file, (prog) => {
+            setUploadProgress({
+              filename: file.name,
+              fileIndex: i + 1,
+              totalFiles: files.length,
+              percent: prog.percent,
+              mbps: prog.mbps,
+            });
+          });
+          uploadedBatch.push(result);
+        } catch (err) {
+          failedCount += 1;
+          notify(
+            err instanceof Error ? err.message : `Failed to upload ${file.name}`,
+            'danger',
           );
         }
-      } finally {
-        if (!cancelled) setLoadingInitial(false);
       }
-    }
-    void boot();
-    return () => {
-      cancelled = true;
-    };
-  }, [loadSystemInfo, loadSummaryAndStatus, loadFolders, loadCollections]);
 
-  // Refetch Audit collections whenever filter or search changes
-  useEffect(() => {
-    if (loadingInitial) return;
-    void loadCollections(activeFilter, debouncedQuery);
-  }, [activeFilter, debouncedQuery, loadingInitial, loadCollections]);
+      setUploading(false);
+      setUploadProgress(null);
 
-  // Refetch Folder Sovereignty list whenever role filter or search changes
-  useEffect(() => {
-    if (loadingInitial) return;
-    void loadFolders(folderRoleFilter, debouncedFolderSearch);
-  }, [folderRoleFilter, debouncedFolderSearch, loadingInitial, loadFolders]);
+      if (uploadedBatch.length > 0) {
+        setLibraryPlannerVideo(null);
+        setIntakeBatch(uploadedBatch);
+        setActiveBatchIdx(0);
+        setIntakeFlyoutOpen(true);
+        setVideoRefreshToken((v) => v + 1);
+        void loadBadgesAndCounts();
+        notify(
+          uploadedBatch.length === 1
+            ? `Inspected ${uploadedBatch[0].intake.filename}`
+            : `Inspected ${uploadedBatch.length} media files${failedCount ? ` (${failedCount} skipped)` : ''}`,
+          'success',
+        );
+      }
+    },
+    [uploading, notify, loadBadgesAndCounts],
+  );
 
-  // Poll legacy audit scan status while a background scan is running
-  useEffect(() => {
-    if (scanStatus?.status !== 'running') return undefined;
-    const interval = window.setInterval(() => {
-      void (async () => {
+  // Instant server path inspection (/media/... or /staging/...)
+  const handleInspectServerPath = useCallback(
+    async (serverPath: string) => {
+      setInspectingPath(true);
+      try {
+        const res = await inspectIntakePath(serverPath);
+        setLibraryPlannerVideo(null);
+        setIntakeBatch([res]);
+        setActiveBatchIdx(0);
+        setIntakeFlyoutOpen(true);
+        setVideoRefreshToken((v) => v + 1);
+        void loadBadgesAndCounts();
+        notify(`Inspected ${res.intake.filename}`, 'success');
+      } catch (err) {
+        notify(err instanceof Error ? err.message : 'Unable to inspect server path', 'danger');
+      } finally {
+        setInspectingPath(false);
+      }
+    },
+    [notify, loadBadgesAndCounts],
+  );
+
+  // Open an existing intake item from the Recent Intake table
+  const handleOpenIntakeItem = useCallback(
+    async (item: IntakeItemRecord) => {
+      if (item.kind === 'video' && item.video_file_id) {
         try {
-          const next = await fetchScanStatus();
-          setScanStatus(next);
-          if (next.status !== 'running') {
-            await loadSummaryAndStatus();
-            await loadCollections(activeFilter, debouncedQuery);
-          }
-        } catch {
-          // Keep last known status; next poll will retry
+          const plan = await fetchVideoPlan(item.video_file_id);
+          setLibraryPlannerVideo(null);
+          setIntakeBatch([
+            {
+              intake: item,
+              kind: 'video',
+              video: plan.video,
+              plan,
+            },
+          ]);
+          setActiveBatchIdx(0);
+          setIntakeFlyoutOpen(true);
+        } catch (err) {
+          notify(err instanceof Error ? err.message : 'Unable to load video plan', 'danger');
         }
-      })();
-    }, 1000);
-    return () => window.clearInterval(interval);
-  }, [
-    scanStatus?.status,
-    activeFilter,
-    debouncedQuery,
-    loadSummaryAndStatus,
-    loadCollections,
-  ]);
+      } else {
+        setLibraryPlannerVideo(null);
+        setIntakeBatch([
+          {
+            intake: item,
+            kind: 'audio',
+            audio: {
+              format_detected: item.format_detected || item.extension.replace('.', ''),
+              format_mismatch: item.anomalies.some((a) => a.code === 'FORMAT_MISMATCH'),
+              tags: item.tags,
+              anomalies: item.anomalies,
+            },
+          },
+        ]);
+        setActiveBatchIdx(0);
+        setIntakeFlyoutOpen(true);
+      }
+    },
+    [notify],
+  );
 
-  const handleTriggerMusicScan = useCallback(async () => {
-    setMusicScanning(true);
+  // 1-Click global actions
+  const handleScanVideos = useCallback(async () => {
+    setBusyActions((b) => ({...b, videoScan: true}));
     try {
-      setErrorMessage(null);
-      const [sovereigntyRes, legacyStarted] = await Promise.all([
+      const res = await scanVideoLibraries('all', false);
+      setVideoRefreshToken((v) => v + 1);
+      await Promise.all([loadBadgesAndCounts(), loadSystemAndSync()]);
+      notify(`Scanned ${res.total_scanned} video files`, 'success');
+    } catch (err) {
+      notify(err instanceof Error ? err.message : 'Video scan failed', 'danger');
+    } finally {
+      setBusyActions((b) => ({...b, videoScan: false}));
+    }
+  }, [loadBadgesAndCounts, loadSystemAndSync, notify]);
+
+  const handleScanMusic = useCallback(async () => {
+    setBusyActions((b) => ({...b, musicScan: true}));
+    try {
+      const [sovRes] = await Promise.all([
         triggerMusicSovereigntyScan(),
         triggerScan().catch(() => null),
       ]);
-      setLastMusicScan(sovereigntyRes);
-      if (legacyStarted) {
-        setScanStatus(legacyStarted);
-      }
+      setLastMusicScan(sovRes);
       await Promise.all([
-        loadFolders(folderRoleFilter, debouncedFolderSearch),
-        loadSystemInfo(false),
-        loadSummaryAndStatus(),
+        loadFolders(folderRoleFilter, folderSearch),
+        loadBadgesAndCounts(),
+        loadSystemAndSync(),
       ]);
-      if (!legacyStarted || legacyStarted.status !== 'running') {
-        await loadCollections(activeFilter, debouncedQuery);
-      }
+      notify(`Scanned ${sovRes.folders_scanned} folders (${sovRes.tracks_indexed} tracks)`, 'success');
     } catch (err) {
-      setErrorMessage(
-        err instanceof Error ? err.message : 'Failed to trigger music scan',
-      );
+      notify(err instanceof Error ? err.message : 'Music scan failed', 'danger');
     } finally {
-      setMusicScanning(false);
+      setBusyActions((b) => ({...b, musicScan: false}));
     }
-  }, [
-    folderRoleFilter,
-    debouncedFolderSearch,
-    activeFilter,
-    debouncedQuery,
-    loadFolders,
-    loadSystemInfo,
-    loadSummaryAndStatus,
-    loadCollections,
-  ]);
+  }, [folderRoleFilter, folderSearch, loadFolders, loadBadgesAndCounts, loadSystemAndSync, notify]);
+
+  const handleSyncArr = useCallback(async () => {
+    setBusyActions((b) => ({...b, arrSync: true}));
+    try {
+      const res = await syncArrLibraries();
+      const total =
+        res.radarr.synced_movies + res.sonarr.synced_series + res.sonarr.synced_episodes;
+      setVideoRefreshToken((v) => v + 1);
+      await Promise.all([loadBadgesAndCounts(), loadSystemAndSync()]);
+      notify(`Radarr & Sonarr synced (${total} records)`, 'success');
+    } catch (err) {
+      notify(err instanceof Error ? err.message : 'Arr sync failed', 'danger');
+    } finally {
+      setBusyActions((b) => ({...b, arrSync: false}));
+    }
+  }, [loadBadgesAndCounts, loadSystemAndSync, notify]);
+
+  const handleRunMusicAudit = useCallback(async () => {
+    setBusyActions((b) => ({...b, musicAudit: true}));
+    try {
+      const res = await runMusicAudit();
+      setMusicFindingsCount(res.total_open);
+      setActiveSection('music');
+      setMusicTab('auditor');
+      notify(`Music audit complete: ${res.total_open} open finding(s)`, 'success');
+    } catch (err) {
+      notify(err instanceof Error ? err.message : 'Music audit failed', 'danger');
+    } finally {
+      setBusyActions((b) => ({...b, musicAudit: false}));
+    }
+  }, [notify]);
+
+  const handleRefreshJellyfin = useCallback(
+    async (scope: 'music' | 'video') => {
+      setBusyActions((b) => ({...b, jellyfinRefresh: true}));
+      try {
+        const res = await triggerJellyfinRefreshScope(scope);
+        await loadSystemAndSync();
+        notify(
+          res.message || `Triggered Jellyfin ${scope === 'music' ? 'Music' : 'Movies & TV'} refresh`,
+          'success',
+        );
+      } catch (err) {
+        notify(err instanceof Error ? err.message : 'Jellyfin refresh failed', 'danger');
+      } finally {
+        setBusyActions((b) => ({...b, jellyfinRefresh: false}));
+      }
+    },
+    [loadSystemAndSync, notify],
+  );
+
+  const handleMarkControl4Scanned = useCallback(async () => {
+    setBusyActions((b) => ({...b, control4Mark: true}));
+    try {
+      await markControl4Scanned();
+      await loadSystemAndSync();
+      notify('Control4 SMB marked as scanned', 'success');
+    } catch (err) {
+      notify(err instanceof Error ? err.message : 'Unable to update Control4 state', 'danger');
+    } finally {
+      setBusyActions((b) => ({...b, control4Mark: false}));
+    }
+  }, [loadSystemAndSync, notify]);
 
   const handleProposalCountsChange = useCallback((counts: ProposalCounts) => {
     setPendingProposalsCount(counts.pending);
     setReadyToApplyCount(counts.approved + counts.edited);
   }, []);
 
-  const handleBatchMutation = useCallback(() => {
-    setSyncVersion((v) => v + 1);
-    void loadSummaryAndStatus();
-    void loadCollections(activeFilter, debouncedQuery);
-  }, [activeFilter, debouncedQuery, loadSummaryAndStatus, loadCollections]);
-
-  const toggleChannel = useCallback((artistKey: string) => {
-    setExpandedChannels((prev) => {
-      const next = new Set(prev);
-      if (next.has(artistKey)) next.delete(artistKey);
-      else next.add(artistKey);
-      return next;
-    });
-  }, []);
-
-  const toggleAlbum = useCallback((albumKey: string) => {
-    setExpandedAlbums((prev) => {
-      const next = new Set(prev);
-      if (next.has(albumKey)) next.delete(albumKey);
-      else next.add(albumKey);
-      return next;
-    });
-  }, []);
-
-  const musicNavItems: Array<{id: MusicView; label: string; count?: number}> = [
+  const musicTabs: Array<{id: MusicTabId; label: string; count?: number}> = [
     {id: 'folders', label: 'Folders'},
-    {id: 'audit', label: 'Audit'},
-    {id: 'triage', label: 'Triage', count: pendingProposalsCount},
-    {id: 'apply', label: 'Apply', count: readyToApplyCount},
-    {id: 'history', label: 'History'},
+    {id: 'auditor', label: 'Anomaly Auditor', count: musicFindingsCount},
+    {id: 'discs', label: 'Disc Normalizer'},
+    {id: 'triage', label: 'Triage Queue', count: pendingProposalsCount},
+    {id: 'apply', label: 'Apply Batch', count: readyToApplyCount},
     {id: 'aliases', label: 'Aliases'},
   ];
 
-  return (
-    <Layout
-      header={
-        <>
-          <TopBar
-            activeSection={activeSection}
-            onSectionChange={setActiveSection}
-            themeMode={mode}
-            resolvedTheme={resolvedTheme}
-            onThemeChange={setMode}
-            scanStatus={scanStatus}
-            musicScanning={musicScanning}
-            systemRefreshing={systemRefreshing}
-            onTriggerMusicScan={() => void handleTriggerMusicScan()}
-            onRefreshSystemInfo={() => void loadSystemInfo(true)}
-          />
+  const activeIntakeItem =
+    intakeFlyoutOpen && intakeBatch[activeBatchIdx] ? intakeBatch[activeBatchIdx] : null;
 
-          {/* Dedicated Music sub-navigation rail — rendered strictly inside the Music section */}
-          {activeSection === 'music' && (
-            <div className="border-b border-border-side bg-surface/60">
-              <nav
-                aria-label="Music workspace views"
-                className="archival-rail flex items-center gap-5 overflow-x-auto py-2"
+  return (
+    <FluentNavShell
+      activeSection={activeSection}
+      onSelectSection={setActiveSection}
+      badges={{
+        intake: intakeItems.filter((i) => i.status !== 'committed').length,
+        video: videoNeedsActionCount,
+        music: musicFindingsCount + pendingProposalsCount,
+        jobs: activeJobsCount,
+      }}
+      topBar={
+        <TopBar
+          searchQuery={globalSearch}
+          onSearchChange={setGlobalSearch}
+          onInspectServerPath={handleInspectServerPath}
+          inspectingPath={inspectingPath}
+          themeMode={mode}
+          onToggleTheme={toggleTheme}
+          systemInfo={systemInfo}
+          syncStatus={syncStatus}
+          refreshingJellyfin={Boolean(busyActions.jellyfinRefresh)}
+          syncingArr={Boolean(busyActions.arrSync)}
+          markingControl4={Boolean(busyActions.control4Mark)}
+          onRefreshJellyfin={(scope) => void handleRefreshJellyfin(scope)}
+          onSyncArr={() => void handleSyncArr()}
+          onMarkControl4Scanned={() => void handleMarkControl4Scanned()}
+        />
+      }
+      overlay={
+        <>
+          <GlobalDragOverlay onFilesDropped={(files) => void handleFilesSelected(files)} />
+
+          {/* Intake Batch Video Stream Planner Drawer */}
+          {activeIntakeItem?.kind === 'video' && activeIntakeItem.intake.video_file_id && (
+            <VideoPlanDrawer
+              videoId={activeIntakeItem.intake.video_file_id}
+              initialVideo={activeIntakeItem.video}
+              initialPlan={activeIntakeItem.plan}
+              intakeId={activeIntakeItem.intake.intake_id}
+              intakeFilename={activeIntakeItem.intake.filename}
+              batchIndex={activeBatchIdx}
+              batchCount={intakeBatch.length}
+              onSelectBatchIndex={setActiveBatchIdx}
+              onJobQueued={() => {
+                void loadBadgesAndCounts();
+              }}
+              onVideoUpdated={() => {
+                setVideoRefreshToken((v) => v + 1);
+                void loadBadgesAndCounts();
+              }}
+              onNotify={notify}
+              onClose={() => setIntakeFlyoutOpen(false)}
+            />
+          )}
+
+          {/* Intake Batch Audio Quick Tag & Fix Drawer */}
+          {activeIntakeItem?.kind === 'audio' && (
+            <AudioQuickFixFlyout
+              item={activeIntakeItem}
+              batchIndex={activeBatchIdx}
+              batchCount={intakeBatch.length}
+              onSelectBatchIndex={setActiveBatchIdx}
+              onUpdated={(updated) => {
+                setIntakeBatch((prev) =>
+                  prev.map((entry, idx) => (idx === activeBatchIdx ? updated : entry)),
+                );
+                void loadBadgesAndCounts();
+              }}
+              onNotify={notify}
+              onClose={() => setIntakeFlyoutOpen(false)}
+            />
+          )}
+
+          {/* Library Video Stream Planner Drawer */}
+          {libraryPlannerVideo && !intakeFlyoutOpen && (
+            <VideoPlanDrawer
+              videoId={libraryPlannerVideo.id}
+              initialVideo={libraryPlannerVideo}
+              onJobQueued={() => {
+                void loadBadgesAndCounts();
+              }}
+              onVideoUpdated={() => {
+                setVideoRefreshToken((v) => v + 1);
+                void loadBadgesAndCounts();
+              }}
+              onNotify={notify}
+              onClose={() => setLibraryPlannerVideo(null)}
+            />
+          )}
+
+          {/* Acrylic Toast Banner */}
+          {toast && (
+            <div
+              role="status"
+              aria-live="polite"
+              className="fixed bottom-16 md:bottom-5 right-4 z-50 fluent-acrylic rounded-[10px] px-4 py-3 max-w-[380px] flex items-center gap-2.5 text-[13px]"
+            >
+              {toast.tone === 'success' ? (
+                <CheckCircle2 className="h-4 w-4 text-[var(--fluent-success)] shrink-0" aria-hidden="true" />
+              ) : toast.tone === 'danger' ? (
+                <XCircle className="h-4 w-4 text-[var(--fluent-danger)] shrink-0" aria-hidden="true" />
+              ) : (
+                <Info className="h-4 w-4 text-[var(--fluent-accent)] shrink-0" aria-hidden="true" />
+              )}
+              <span className="text-foreground flex-1">{toast.message}</span>
+              <button
+                type="button"
+                onClick={() => setToast(null)}
+                aria-label="Dismiss notification"
+                className="text-muted-foreground hover:text-foreground cursor-pointer"
               >
-                {musicNavItems.map((item) => {
-                  const active = musicView === item.id;
-                  return (
-                    <button
-                      key={item.id}
-                      type="button"
-                      onClick={() => setMusicView(item.id)}
-                      aria-current={active ? 'page' : undefined}
-                      className={cn(
-                        'archival-tab-transition inline-flex items-baseline gap-1.5 py-0.5 text-[12px] whitespace-nowrap shrink-0 border-b cursor-pointer',
-                        active
-                          ? 'border-foreground font-medium text-foreground'
-                          : 'border-transparent text-muted-foreground hover:text-foreground',
-                      )}
-                    >
-                      <span>{item.label}</span>
-                      {typeof item.count === 'number' && item.count > 0 && (
-                        <span className="font-mono text-[11px] tabular-nums text-muted-foreground">
-                          {item.count}
-                        </span>
-                      )}
-                    </button>
-                  );
-                })}
-              </nav>
+                <X className="h-3.5 w-3.5" aria-hidden="true" />
+              </button>
             </div>
           )}
         </>
       }
-      footer={
-        activeSection === 'music' ? (
-          <SyncStatusBar syncVersion={syncVersion} />
-        ) : undefined
-      }
     >
-      {errorMessage && (
-        <div
-          role="alert"
-          className="flex flex-wrap items-center justify-between gap-3 border border-danger-border bg-danger-surface px-4 py-2.5 text-[13px] text-danger"
-        >
-          <span>{errorMessage}</span>
-          <button
-            type="button"
-            onClick={() => {
-              setErrorMessage(null);
-              void loadSystemInfo(true);
-              void loadSummaryAndStatus();
-              void loadFolders(folderRoleFilter, debouncedFolderSearch);
-              void loadCollections(activeFilter, debouncedQuery);
-            }}
-            className="border border-danger-border px-3 py-1 text-[12px] font-medium hover:bg-background cursor-pointer"
-          >
-            Retry
-          </button>
-        </div>
+      {activeSection === 'intake' && (
+        <IntakeHub
+          systemInfo={systemInfo}
+          syncStatus={syncStatus}
+          intakeItems={intakeItems}
+          uploading={uploading}
+          uploadProgress={uploadProgress}
+          inspectingPath={inspectingPath}
+          busyActions={busyActions}
+          videoNeedsRemuxCount={videoNeedsActionCount}
+          musicFindingsCount={musicFindingsCount}
+          activeJobsCount={activeJobsCount}
+          onFilesSelected={(files) => void handleFilesSelected(files)}
+          onInspectPath={handleInspectServerPath}
+          onOpenIntakeItem={(item) => void handleOpenIntakeItem(item)}
+          onScanVideos={() => void handleScanVideos()}
+          onScanMusic={() => void handleScanMusic()}
+          onSyncArr={() => void handleSyncArr()}
+          onRunMusicAudit={() => void handleRunMusicAudit()}
+          onNavigate={setActiveSection}
+        />
       )}
 
-      {activeSection === 'video' ? (
+      {activeSection === 'video' && (
         <VideoHubOverview
           systemInfo={systemInfo}
-          loading={systemLoading}
-          refreshing={systemRefreshing}
-          onRefresh={() => void loadSystemInfo(true)}
-        />
-      ) : musicView === 'folders' ? (
-        <FoldersExplorer
-          systemInfo={systemInfo}
-          foldersResponse={foldersResponse}
-          lastScan={lastMusicScan}
-          roleFilter={folderRoleFilter}
-          onRoleFilterChange={setFolderRoleFilter}
-          searchQuery={folderSearch}
-          onSearchChange={setFolderSearch}
-          loading={foldersLoading}
-          scanning={musicScanning}
-          onTriggerScan={() => void handleTriggerMusicScan()}
-        />
-      ) : musicView === 'triage' ? (
-        <TriageQueue
-          summary={summary}
-          onTriggerScan={() => void handleTriggerMusicScan()}
-          onCountsChange={handleProposalCountsChange}
-        />
-      ) : musicView === 'apply' ? (
-        <ExecuteBatch
-          onNavigateTriage={() => setMusicView('triage')}
-          onNavigateHistory={() => setMusicView('history')}
-          onBatchComplete={handleBatchMutation}
-        />
-      ) : musicView === 'history' ? (
-        <History
-          onNavigateApply={() => setMusicView('apply')}
-          onRollbackComplete={handleBatchMutation}
-        />
-      ) : musicView === 'aliases' ? (
-        <Aliases />
-      ) : (
-        <AuditOverview
-          summary={summary}
-          scanStatus={scanStatus}
-          artists={artists}
-          albums={albums}
-          auditSubView={auditSubView}
-          onSubViewChange={setAuditSubView}
-          activeFilter={activeFilter}
-          onFilterChange={setActiveFilter}
-          searchQuery={searchQuery}
-          debouncedQuery={debouncedQuery}
-          onSearchChange={setSearchQuery}
-          loadingInitial={loadingInitial}
-          loadingList={loadingList}
-          expandedChannels={expandedChannels}
-          expandedAlbums={expandedAlbums}
-          onToggleChannel={toggleChannel}
-          onToggleAlbum={toggleAlbum}
-          onTriggerScan={() => void handleTriggerMusicScan()}
+          runtimeSettings={runtimeSettings}
+          searchQuery={debouncedSearch}
+          uploading={uploading}
+          uploadProgress={uploadProgress}
+          refreshToken={videoRefreshToken}
+          onFilesSelected={(files) => void handleFilesSelected(files)}
+          onOpenPlanner={(video) => {
+            setIntakeFlyoutOpen(false);
+            setLibraryPlannerVideo(video);
+          }}
+          onRuntimeSettingsUpdated={setRuntimeSettings}
+          onJobsChanged={() => void loadBadgesAndCounts()}
+          onRefreshSystemInfo={() => void loadSystemAndSync()}
+          onNotify={notify}
         />
       )}
-    </Layout>
+
+      {activeSection === 'music' && (
+        <section aria-label="Music workspace" className="space-y-5">
+          {/* Music Workspace Header + Confirmed Segmented Tab Bar */}
+          <div className="space-y-3">
+            <div className="flex flex-wrap items-end justify-between gap-3">
+              <div>
+                <h1 className="text-[22px] font-semibold tracking-tight text-foreground">
+                  Music
+                </h1>
+                <p className="text-[13px] text-muted-foreground mt-0.5">
+                  Folder Sovereignty explorer, SQLite anomaly auditor, disc normalizer, and keyboard triage.
+                </p>
+              </div>
+            </div>
+
+            <MediaDropzone
+              variant="compact"
+              uploading={uploading}
+              progress={uploadProgress}
+              onFilesSelected={(files) => void handleFilesSelected(files)}
+            />
+
+            <div className="overflow-x-auto pb-1">
+              <FluentSegmentedControl
+                options={musicTabs}
+                value={musicTab}
+                onChange={setMusicTab}
+                ariaLabel="Music tools"
+              />
+            </div>
+          </div>
+
+          <div className={cn('min-w-0')}>
+            {musicTab === 'folders' && (
+              <FoldersExplorer
+                systemInfo={systemInfo}
+                foldersResponse={foldersResponse}
+                lastScan={lastMusicScan}
+                roleFilter={folderRoleFilter}
+                onRoleFilterChange={setFolderRoleFilter}
+                searchQuery={folderSearch}
+                onSearchChange={setFolderSearch}
+                loading={foldersLoading}
+                scanning={Boolean(busyActions.musicScan)}
+                onTriggerScan={() => void handleScanMusic()}
+              />
+            )}
+
+            {musicTab === 'auditor' && (
+              <MusicAnomalyAuditor
+                onTriggerScan={() => void handleScanMusic()}
+                onFindingsApplied={() => {
+                  void loadBadgesAndCounts();
+                  void loadSystemAndSync();
+                }}
+              />
+            )}
+
+            {musicTab === 'discs' && (
+              <DiscNormalizerView onTriggerScan={() => void handleScanMusic()} />
+            )}
+
+            {musicTab === 'triage' && (
+              <TriageQueue
+                summary={summary}
+                onTriggerScan={() => void handleScanMusic()}
+                onCountsChange={handleProposalCountsChange}
+              />
+            )}
+
+            {musicTab === 'apply' && (
+              <ExecuteBatch
+                onNavigateTriage={() => setMusicTab('triage')}
+                onNavigateHistory={() => setActiveSection('jobs')}
+                onBatchComplete={() => {
+                  void loadBadgesAndCounts();
+                  void loadSystemAndSync();
+                }}
+              />
+            )}
+
+            {musicTab === 'aliases' && <Aliases />}
+          </div>
+        </section>
+      )}
+
+      {activeSection === 'jobs' && (
+        <JobsAndRollback
+          onRefreshSystemInfo={() => void loadSystemAndSync()}
+          onNotify={notify}
+        />
+      )}
+
+      {activeSection === 'settings' && (
+        <SettingsIntegrations
+          systemInfo={systemInfo}
+          syncStatus={syncStatus}
+          runtimeSettings={runtimeSettings}
+          onRuntimeSettingsUpdated={setRuntimeSettings}
+          onRefreshSystemInfo={() => void loadSystemAndSync()}
+          onRefreshJellyfin={(scope) => void handleRefreshJellyfin(scope)}
+          onSyncArr={() => void handleSyncArr()}
+          onMarkControl4Scanned={() => void handleMarkControl4Scanned()}
+          onNotify={notify}
+        />
+      )}
+    </FluentNavShell>
   );
 }

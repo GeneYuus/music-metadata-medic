@@ -1,6 +1,7 @@
-import {ChevronDown, ChevronRight, RefreshCw, RotateCcw, Search, X} from 'lucide-react';
+import {Check, CheckCheck, ChevronDown, ChevronRight, Play, RefreshCw, RotateCcw, Search, X} from 'lucide-react';
 import {useCallback, useEffect, useState} from 'react';
 import {
+  applyMusicFindings,
   dismissMusicAuditFinding,
   fetchMusicAuditFindings,
   reopenMusicAuditFinding,
@@ -18,6 +19,7 @@ import {cn} from '../lib/utils';
 
 interface MusicAnomalyAuditorProps {
   onTriggerScan: () => void;
+  onFindingsApplied?: () => void;
 }
 
 const DETECTOR_LABELS: Record<DetectorCode, string> = {
@@ -80,7 +82,10 @@ function formatDiffValue(val: unknown): string {
   return String(val);
 }
 
-export function MusicAnomalyAuditor({onTriggerScan}: MusicAnomalyAuditorProps) {
+export function MusicAnomalyAuditor({
+  onTriggerScan,
+  onFindingsApplied,
+}: MusicAnomalyAuditorProps) {
   const [statusFilter, setStatusFilter] = useState<AuditFindingStatusFilter>('open');
   const [severityFilter, setSeverityFilter] = useState<AuditSeverityFilter>('ALL');
   const [codeFilter, setCodeFilter] = useState<DetectorCodeFilter>('ALL');
@@ -92,6 +97,9 @@ export function MusicAnomalyAuditor({onTriggerScan}: MusicAnomalyAuditorProps) {
   const [lastRun, setLastRun] = useState<MusicAuditRunResponse | null>(null);
   const [loading, setLoading] = useState(true);
   const [running, setRunning] = useState(false);
+  const [applyingSelected, setApplyingSelected] = useState(false);
+  const [applyStatusMessage, setApplyStatusMessage] = useState<string | null>(null);
+  const [selectedIds, setSelectedIds] = useState<Set<number>>(() => new Set());
   const [mutatingId, setMutatingId] = useState<number | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [expandedIds, setExpandedIds] = useState<Set<number>>(() => new Set());
@@ -194,6 +202,53 @@ export function MusicAnomalyAuditor({onTriggerScan}: MusicAnomalyAuditorProps) {
   const mediumCount = counts?.by_severity.MEDIUM ?? 0;
   const lowCount = counts?.by_severity.LOW ?? 0;
 
+  const toggleSelectFinding = (id: number) => {
+    setSelectedIds((prev) => {
+      const next = new Set(prev);
+      if (next.has(id)) next.delete(id);
+      else next.add(id);
+      return next;
+    });
+  };
+
+  const handleSelectHighConfidence = () => {
+    const eligible = items
+      .filter(
+        (f) =>
+          f.status === 'open' &&
+          (f.severity === 'HIGH' ||
+            f.detector_code === 'SINGLE_ARTIST_AA_MISMATCH' ||
+            f.detector_code === 'CATALOG_OR_DATE_IN_AA'),
+      )
+      .map((f) => f.id);
+    setSelectedIds(new Set(eligible));
+  };
+
+  const handleApplySelected = async () => {
+    const ids = Array.from(selectedIds);
+    if (ids.length === 0) return;
+    setApplyingSelected(true);
+    setError(null);
+    setApplyStatusMessage(null);
+    try {
+      const res = await applyMusicFindings({
+        finding_ids: ids,
+        trigger_jellyfin_refresh: true,
+        strip_mb_ids: true,
+      });
+      setSelectedIds(new Set());
+      setApplyStatusMessage(
+        `Applied batch #${res.batch_id} (${res.succeeded_items ?? res.total_items} item(s)) with rollback snapshot.`,
+      );
+      await loadFindings();
+      onFindingsApplied?.();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Failed to apply selected findings');
+    } finally {
+      setApplyingSelected(false);
+    }
+  };
+
   return (
     <section aria-label="Music Library Anomaly Auditor" className="space-y-6">
       {/* Section Header */}
@@ -203,23 +258,41 @@ export function MusicAnomalyAuditor({onTriggerScan}: MusicAnomalyAuditorProps) {
             Library Anomaly Auditor
           </h2>
           <p className="text-[13px] text-muted-foreground max-w-[72ch]">
-            Pure-SQLite diagnostic sweep across folder sovereignty, attribution policy, split
-            singles, shattered box sets, and AppleDouble / corrupt headers. Dismissed exceptions
-            stay suppressed across re-runs.
+            Diagnostic sweep across folder sovereignty, split singles, catalog leaks, shattered box sets, and AppleDouble headers.
           </p>
         </div>
 
-        <div className="flex items-center gap-3 shrink-0">
+        <div className="flex flex-wrap items-center gap-2 shrink-0">
           {lastRun && (
-            <span className="font-mono text-[12px] tabular-nums text-muted-foreground whitespace-nowrap">
+            <span className="fluent-tabular text-[12px] text-muted-foreground whitespace-nowrap">
               {lastRun.elapsed_ms.toFixed(1)} ms · {lastRun.total_open} open
             </span>
           )}
           <button
             type="button"
+            onClick={handleSelectHighConfidence}
+            disabled={items.length === 0}
+            className="fluent-btn-secondary h-[34px] px-3 text-[12px] font-medium inline-flex items-center gap-1.5 whitespace-nowrap cursor-pointer disabled:opacity-45"
+          >
+            <CheckCheck className="h-3.5 w-3.5" aria-hidden="true" />
+            <span>Select High-Confidence</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => void handleApplySelected()}
+            disabled={selectedIds.size === 0 || applyingSelected}
+            className="fluent-btn-primary h-[34px] px-3.5 text-[12px] inline-flex items-center gap-1.5 whitespace-nowrap cursor-pointer disabled:opacity-45"
+          >
+            <Play className="h-3.5 w-3.5" aria-hidden="true" />
+            <span>
+              {applyingSelected ? 'Applying…' : `Apply Selected (${selectedIds.size})`}
+            </span>
+          </button>
+          <button
+            type="button"
             onClick={() => void handleRunAudit()}
             disabled={running}
-            className="inline-flex items-center gap-2 border border-accent bg-accent px-3.5 py-2 text-[12px] font-medium text-accent-foreground hover:opacity-90 transition-opacity whitespace-nowrap shrink-0 cursor-pointer disabled:opacity-50"
+            className="fluent-btn-secondary h-[34px] px-3 text-[12px] font-medium inline-flex items-center gap-1.5 whitespace-nowrap cursor-pointer disabled:opacity-50"
           >
             <RefreshCw
               className={cn('h-3.5 w-3.5', running && 'animate-spin')}
@@ -229,6 +302,22 @@ export function MusicAnomalyAuditor({onTriggerScan}: MusicAnomalyAuditorProps) {
           </button>
         </div>
       </div>
+
+      {applyStatusMessage && (
+        <div
+          role="status"
+          className="fluent-card px-4 py-2.5 text-[13px] text-[var(--fluent-success)] flex items-center justify-between gap-2"
+        >
+          <span>{applyStatusMessage}</span>
+          <button
+            type="button"
+            onClick={() => setApplyStatusMessage(null)}
+            className="text-muted-foreground hover:text-foreground cursor-pointer"
+          >
+            <X className="h-3.5 w-3.5" aria-hidden="true" />
+          </button>
+        </div>
+      )}
 
       {error && (
         <div
@@ -530,6 +619,24 @@ export function MusicAnomalyAuditor({onTriggerScan}: MusicAnomalyAuditorProps) {
                     >
                       <td className="py-2.5 pl-4 pr-3 whitespace-nowrap">
                         <div className="flex items-start gap-2">
+                          <button
+                            type="button"
+                            role="checkbox"
+                            aria-checked={selectedIds.has(finding.id)}
+                            aria-label={`Select finding ${finding.id}`}
+                            disabled={finding.status !== 'open'}
+                            onClick={() => toggleSelectFinding(finding.id)}
+                            className={cn(
+                              'mt-0.5 h-4.5 w-4.5 rounded-[4px] border inline-flex items-center justify-center shrink-0 cursor-pointer disabled:opacity-30',
+                              selectedIds.has(finding.id)
+                                ? 'bg-[var(--fluent-accent)] border-[var(--fluent-accent)] text-[var(--fluent-accent-fg)]'
+                                : 'border-border-strong bg-transparent',
+                            )}
+                          >
+                            {selectedIds.has(finding.id) && (
+                              <Check className="h-3 w-3" aria-hidden="true" />
+                            )}
+                          </button>
                           <button
                             type="button"
                             onClick={() => toggleExpand(finding.id)}

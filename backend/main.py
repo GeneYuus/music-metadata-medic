@@ -21,6 +21,7 @@ from .arr_client import (
 )
 from .config import get_settings, resolve_static_dir
 from .db import db_session, get_db_path, init_db
+from .intake import router as intake_router
 from .models import (
     AlbumBlock,
     AliasCreateRequest,
@@ -160,9 +161,10 @@ async def lifespan(_app: FastAPI):
 
 app = FastAPI(
     title="MM — Media Medic",
-    version="1.0.0-pass1",
+    version="1.0.0-pass6",
     lifespan=lifespan,
 )
+app.include_router(intake_router)
 
 
 def _row_to_scan_status(row) -> ScanRunStatus:
@@ -1064,6 +1066,7 @@ def api_video_plan(
 
 
 @app.patch("/api/video/{video_id}/origin")
+@app.post("/api/video/files/{video_id}/confirm-origin")
 def api_video_override_origin(
     video_id: int,
     req: VideoOriginOverrideRequest,
@@ -1080,6 +1083,42 @@ def api_video_override_origin(
     if updated is None:
         raise HTTPException(status_code=404, detail="Video file not found")
     return updated
+
+
+@app.get("/api/settings/runtime")
+def api_get_runtime_settings() -> dict:
+    cfg = get_settings()
+    return {
+        "arr_auto_remux_on_import": cfg.arr_auto_remux_on_import,
+        "keep_lossless_audio_default": cfg.keep_lossless_audio_default,
+        "foreign_default_audio": cfg.foreign_default_audio,
+        "always_use_staging": cfg.always_use_staging,
+        "external_enrichment_default": cfg.external_enrichment_default,
+        "relocate_files_default": cfg.relocate_files_default,
+        "min_free_space_multiplier": cfg.min_free_space_multiplier,
+        "staging_space_multiplier": cfg.staging_space_multiplier,
+        "video_max_concurrency": cfg.video_max_concurrency,
+        "video_transcode_hw_accel": cfg.video_transcode_hw_accel,
+    }
+
+
+@app.patch("/api/settings/runtime")
+def api_patch_runtime_settings(payload: dict = Body(...)) -> dict:
+    bool_env_map = {
+        "arr_auto_remux_on_import": "ARR_AUTO_REMUX_ON_IMPORT",
+        "keep_lossless_audio_default": "KEEP_LOSSLESS_AUDIO_DEFAULT",
+        "always_use_staging": "ALWAYS_USE_STAGING",
+        "external_enrichment_default": "EXTERNAL_ENRICHMENT_DEFAULT",
+        "relocate_files_default": "RELOCATE_FILES_DEFAULT",
+    }
+    for key, env_key in bool_env_map.items():
+        if key in payload and isinstance(payload[key], bool):
+            os.environ[env_key] = "true" if payload[key] else "false"
+    if payload.get("foreign_default_audio") in {"original", "english"}:
+        os.environ["FOREIGN_DEFAULT_AUDIO"] = str(payload["foreign_default_audio"])
+    if payload.get("video_transcode_hw_accel") in {"cpu", "nvenc", "qsv"}:
+        os.environ["VIDEO_TRANSCODE_HW_ACCEL"] = str(payload["video_transcode_hw_accel"])
+    return api_get_runtime_settings()
 
 
 # ---------------------------------------------------------------------------

@@ -1,6 +1,7 @@
 import {CheckCheck, RefreshCw, Search} from 'lucide-react';
 import {useCallback, useEffect, useMemo, useState} from 'react';
 import {ProposalCard} from '../components/ProposalCard';
+import {FluentToggleSwitch} from '../components/FluentControls';
 import {useTriageShortcuts} from '../hooks/useTriageShortcuts';
 import {
   batchApproveProposals,
@@ -333,28 +334,20 @@ export function TriageQueue({
 
         {/* Opt-in enrichment & threshold bar */}
         <div className="flex flex-wrap items-center justify-between gap-3 border-t border-border-side pt-3.5 text-[12px]">
-          <div className="flex flex-wrap items-center gap-x-5 gap-y-2">
-            <label className="inline-flex items-center gap-2 text-foreground-secondary cursor-pointer">
-              <input
-                type="checkbox"
-                checked={useMusicBrainz}
-                onChange={(e) => setUseMusicBrainz(e.target.checked)}
-                className="h-3.5 w-3.5 accent-foreground"
-              />
-              <span className="tabular-nums">
-                Enrich low-confidence releases via MusicBrainz (≤ 1 req/s)
-              </span>
-            </label>
+          <div className="flex flex-wrap items-center gap-x-6 gap-y-2.5">
+            <FluentToggleSwitch
+              checked={useMusicBrainz}
+              onChange={setUseMusicBrainz}
+              label="MusicBrainz enrichment"
+              className="gap-2.5"
+            />
 
-            <label className="inline-flex items-center gap-2 text-foreground-secondary cursor-pointer">
-              <input
-                type="checkbox"
-                checked={useAcoustID}
-                onChange={(e) => setUseAcoustID(e.target.checked)}
-                className="h-3.5 w-3.5 accent-foreground"
-              />
-              <span>AcoustID (fpcalc) fallback for untagged files</span>
-            </label>
+            <FluentToggleSwitch
+              checked={useAcoustID}
+              onChange={setUseAcoustID}
+              label="AcoustID fallback"
+              className="gap-2.5"
+            />
           </div>
 
           <label className="inline-flex items-center gap-2 text-muted-foreground whitespace-nowrap">

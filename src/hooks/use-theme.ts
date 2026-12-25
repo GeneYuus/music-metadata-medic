@@ -1,56 +1,28 @@
 import {useCallback, useEffect, useState} from 'react';
-import {
-  resolveSolarTwilight,
-  type ResolvedTheme,
-  type ThemeMode,
-} from '../lib/tokens';
 
-const STORAGE_KEY = 'mc-theme-mode';
-const VALID_MODES = new Set<ThemeMode>([
-  'light',
-  'dark',
-  'dawn',
-  'dusk',
-  'system',
-  'twilight',
-]);
+export type FluentThemeMode = 'dark' | 'light';
 
-function readInitialMode(): ThemeMode {
-  if (typeof window === 'undefined') return 'light';
+const STORAGE_KEY = 'mm-fluent-theme';
+
+function readInitialTheme(): FluentThemeMode {
+  if (typeof window === 'undefined') return 'dark';
   try {
-    const stored = window.localStorage.getItem(STORAGE_KEY) as ThemeMode | null;
-    if (stored && VALID_MODES.has(stored)) {
+    const stored = window.localStorage.getItem(STORAGE_KEY);
+    if (stored === 'light' || stored === 'dark') {
       return stored;
     }
   } catch {
-    // Ignore storage access failures in restricted contexts
+    // ignore storage failures
   }
-  return 'light';
+  return 'dark';
 }
 
-function resolveMode(mode: ThemeMode): ResolvedTheme {
-  if (mode === 'system') {
-    if (
-      typeof window !== 'undefined' &&
-      window.matchMedia &&
-      window.matchMedia('(prefers-color-scheme: dark)').matches
-    ) {
-      return 'dark';
-    }
-    return 'light';
-  }
-  if (mode === 'twilight') {
-    return resolveSolarTwilight(new Date());
-  }
-  return mode;
-}
-
-function applyThemeToDom(mode: ThemeMode, resolved: ResolvedTheme): void {
+function applyThemeToDom(theme: FluentThemeMode): void {
   if (typeof document === 'undefined') return;
   const root = document.documentElement;
-  root.setAttribute('data-theme', resolved);
-  root.setAttribute('data-theme-mode', mode);
-  if (resolved === 'dark' || resolved === 'dusk') {
+  root.setAttribute('data-theme', theme);
+  root.setAttribute('data-theme-mode', theme);
+  if (theme === 'dark') {
     root.classList.add('dark');
     root.style.colorScheme = 'dark';
   } else {
@@ -60,45 +32,30 @@ function applyThemeToDom(mode: ThemeMode, resolved: ResolvedTheme): void {
 }
 
 export function useTheme() {
-  const [mode, setModeState] = useState<ThemeMode>(readInitialMode);
-  const [resolvedTheme, setResolvedTheme] = useState<ResolvedTheme>(() =>
-    resolveMode(readInitialMode()),
-  );
+  const [mode, setModeState] = useState<FluentThemeMode>(readInitialTheme);
 
-  const setMode = useCallback((nextMode: ThemeMode) => {
-    setModeState(nextMode);
-    const nextResolved = resolveMode(nextMode);
-    setResolvedTheme(nextResolved);
-    applyThemeToDom(nextMode, nextResolved);
+  const setMode = useCallback((next: FluentThemeMode) => {
+    setModeState(next);
+    applyThemeToDom(next);
     try {
-      window.localStorage.setItem(STORAGE_KEY, nextMode);
+      window.localStorage.setItem(STORAGE_KEY, next);
     } catch {
-      // Ignore storage quota errors
+      // ignore storage quota errors
     }
   }, []);
 
+  const toggleTheme = useCallback(() => {
+    setMode(mode === 'dark' ? 'light' : 'dark');
+  }, [mode, setMode]);
+
   useEffect(() => {
-    const sync = () => {
-      const nextResolved = resolveMode(mode);
-      setResolvedTheme(nextResolved);
-      applyThemeToDom(mode, nextResolved);
-    };
-
-    sync();
-
-    if (mode === 'system' && typeof window.matchMedia === 'function') {
-      const media = window.matchMedia('(prefers-color-scheme: dark)');
-      media.addEventListener('change', sync);
-      return () => media.removeEventListener('change', sync);
-    }
-
-    if (mode === 'twilight') {
-      const timer = window.setInterval(sync, 60_000);
-      return () => window.clearInterval(timer);
-    }
-
-    return undefined;
+    applyThemeToDom(mode);
   }, [mode]);
 
-  return {mode, resolvedTheme, setMode};
+  return {
+    mode,
+    resolvedTheme: mode,
+    setMode,
+    toggleTheme,
+  };
 }
