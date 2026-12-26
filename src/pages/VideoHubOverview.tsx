@@ -286,13 +286,46 @@ export function VideoHubOverview({
     }
   };
 
-  const toggleSelect = (id: number) => {
+  const [lastSelectedId, setLastSelectedId] = useState<number | null>(null);
+
+  const selectableVideos = useMemo(
+    () => videos.filter((v) => v.roku_status === 'REMUX_AUDIO_ONLY' && !activeJobMap.has(v.id)),
+    [videos, activeJobMap],
+  );
+
+  const allSelectableSelected =
+    selectableVideos.length > 0 && selectableVideos.every((v) => selectedIds.has(v.id));
+
+  const toggleSelectAll = () => {
+    if (allSelectableSelected) {
+      setSelectedIds(new Set());
+    } else {
+      setSelectedIds(new Set(selectableVideos.map((v) => v.id)));
+    }
+  };
+
+  const toggleSelect = (id: number, shiftKey = false) => {
     setSelectedIds((prev) => {
       const next = new Set(prev);
+      if (shiftKey && lastSelectedId !== null) {
+        const ids = selectableVideos.map((v) => v.id);
+        const a = ids.indexOf(lastSelectedId);
+        const b = ids.indexOf(id);
+        if (a !== -1 && b !== -1) {
+          const [lo, hi] = a < b ? [a, b] : [b, a];
+          const shouldSelect = !prev.has(id);
+          for (let i = lo; i <= hi; i++) {
+            if (shouldSelect) next.add(ids[i]);
+            else next.delete(ids[i]);
+          }
+          return next;
+        }
+      }
       if (next.has(id)) next.delete(id);
       else next.add(id);
       return next;
     });
+    setLastSelectedId(id);
   };
 
   const totalVideos = useMemo(
@@ -355,6 +388,18 @@ export function VideoHubOverview({
             <span>{syncingArr ? 'Syncing…' : 'Sync Arr'}</span>
           </button>
 
+          {selectableVideos.length > 0 && (
+            <button
+              type="button"
+              onClick={toggleSelectAll}
+              className="fluent-btn-secondary h-[34px] px-3 text-[12px] font-medium inline-flex items-center gap-1.5 whitespace-nowrap cursor-pointer"
+            >
+              <span>
+                {allSelectableSelected ? 'Clear Selection' : `Select All (${selectableVideos.length})`}
+              </span>
+            </button>
+          )}
+
           <button
             type="button"
             disabled={selectedIds.size === 0 || queueingBatch}
@@ -416,7 +461,26 @@ export function VideoHubOverview({
               <thead>
                 <tr className="border-b border-border text-[12px] text-muted-foreground">
                   <th className="py-2.5 pl-4 pr-2 w-10">
-                    <span className="sr-only">Select</span>
+                    <button
+                      type="button"
+                      role="checkbox"
+                      aria-checked={allSelectableSelected}
+                      aria-label={allSelectableSelected ? 'Deselect all remuxable videos' : 'Select all remuxable videos'}
+                      disabled={selectableVideos.length === 0}
+                      onClick={toggleSelectAll}
+                      className={cn(
+                        'h-5 w-5 rounded-[5px] border inline-flex items-center justify-center transition-colors cursor-pointer disabled:opacity-30 disabled:cursor-not-allowed',
+                        allSelectableSelected
+                          ? 'bg-[var(--fluent-accent)] border-[var(--fluent-accent)] text-white'
+                          : 'border-border bg-transparent hover:border-foreground/40',
+                      )}
+                    >
+                      {allSelectableSelected && (
+                        <svg viewBox="0 0 16 16" className="h-3.5 w-3.5" fill="none" stroke="currentColor" strokeWidth="2.2" aria-hidden="true">
+                          <path d="M3.5 8.5L6.5 11.5L12.5 4.5" strokeLinecap="round" strokeLinejoin="round" />
+                        </svg>
+                      )}
+                    </button>
                   </th>
                   <th className="py-2.5 px-3 font-medium">Title · Size · Resolution</th>
                   <th className="py-2.5 px-3 font-medium">Roku Status</th>
@@ -445,7 +509,7 @@ export function VideoHubOverview({
                           aria-checked={selected}
                           aria-label={`Select ${video.title}`}
                           disabled={!selectable}
-                          onClick={() => toggleSelect(video.id)}
+                          onClick={(e) => toggleSelect(video.id, e.shiftKey)}
                           className={cn(
                             'h-5 w-5 rounded-[5px] border inline-flex items-center justify-center transition-colors cursor-pointer disabled:opacity-30 disabled:cursor-not-allowed',
                             selected

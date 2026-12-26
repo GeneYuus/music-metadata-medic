@@ -57,6 +57,8 @@ export function JobsAndRollback({
   const [musicBatches, setMusicBatches] = useState<MusicRollbackBatchRecord[]>([]);
   const [loading, setLoading] = useState(true);
   const [busyJobId, setBusyJobId] = useState<number | null>(null);
+  const [autoWipeBackups, setAutoWipeBackups] = useState(false);
+  const [purgingAll, setPurgingAll] = useState(false);
   const [busyMusicBatchId, setBusyMusicBatchId] = useState<number | null>(null);
 
   const loadAll = useCallback(async (silent = false) => {
@@ -83,7 +85,57 @@ export function JobsAndRollback({
     const timer = window.setInterval(() => {
       void loadAll(true);
     }, 1000);
-    return () => window.clearInterval(timer);
+    useEffect(() => {
+    fetch('/api/video/backups/prefs')
+      .then((r) => (r.ok ? r.json() : null))
+      .then((d: {auto_wipe_backup_after_swap?: boolean} | null) => {
+        if (d) setAutoWipeBackups(Boolean(d.auto_wipe_backup_after_swap));
+      })
+      .catch(() => {});
+  }, []);
+
+  const handleToggleAutoWipe = async () => {
+    const next = !autoWipeBackups;
+    try {
+      const r = await fetch('/api/video/backups/prefs', {
+        method: 'PUT',
+        headers: {'Content-Type': 'application/json'},
+        body: JSON.stringify({auto_wipe_backup_after_swap: next}),
+      });
+      if (!r.ok) throw new Error(`Request failed (${r.status})`);
+      setAutoWipeBackups(next);
+      onNotify(
+        next
+          ? 'Auto-wipe enabled: verified Movie/TV swap backups on C: will delete right after swap'
+          : 'Auto-wipe disabled: Movie/TV swap backups will be kept on C: until deleted',
+        'info',
+      );
+    } catch (err) {
+      onNotify(err instanceof Error ? err.message : 'Unable to update backup preference', 'danger');
+    }
+  };
+
+  const handlePurgeAllBackups = async () => {
+    if (backupJobs.length === 0 || purgingAll) return;
+    setPurgingAll(true);
+    try {
+      const r = await fetch('/api/video/backups/purge', {method: 'DELETE'});
+      if (!r.ok) throw new Error(`Purge failed (${r.status})`);
+      const res = (await r.json()) as {purged_count: number; reclaimed_bytes: number};
+      onNotify(
+        `Wiped ${res.purged_count} swap backup(s) (${formatGb(res.reclaimed_bytes)} reclaimed on C:)`,
+        'success',
+      );
+      await loadAll(true);
+      onRefreshSystemInfo();
+    } catch (err) {
+      onNotify(err instanceof Error ? err.message : 'Failed to wipe backups', 'danger');
+    } finally {
+      setPurgingAll(false);
+    }
+  };
+
+  return () => window.clearInterval(timer);
   }, [loadAll]);
 
   const handleCancelJob = async (jobId: number) => {
@@ -155,6 +207,56 @@ export function JobsAndRollback({
     [backupJobs],
   );
 
+  useEffect(() => {
+    fetch('/api/video/backups/prefs')
+      .then((r) => (r.ok ? r.json() : null))
+      .then((d: {auto_wipe_backup_after_swap?: boolean} | null) => {
+        if (d) setAutoWipeBackups(Boolean(d.auto_wipe_backup_after_swap));
+      })
+      .catch(() => {});
+  }, []);
+
+  const handleToggleAutoWipe = async () => {
+    const next = !autoWipeBackups;
+    try {
+      const r = await fetch('/api/video/backups/prefs', {
+        method: 'PUT',
+        headers: {'Content-Type': 'application/json'},
+        body: JSON.stringify({auto_wipe_backup_after_swap: next}),
+      });
+      if (!r.ok) throw new Error(`Request failed (${r.status})`);
+      setAutoWipeBackups(next);
+      onNotify(
+        next
+          ? 'Auto-wipe enabled: verified Movie/TV swap backups on C: will delete right after swap'
+          : 'Auto-wipe disabled: Movie/TV swap backups will be kept on C: until deleted',
+        'info',
+      );
+    } catch (err) {
+      onNotify(err instanceof Error ? err.message : 'Unable to update backup preference', 'danger');
+    }
+  };
+
+  const handlePurgeAllBackups = async () => {
+    if (backupJobs.length === 0 || purgingAll) return;
+    setPurgingAll(true);
+    try {
+      const r = await fetch('/api/video/backups/purge', {method: 'DELETE'});
+      if (!r.ok) throw new Error(`Purge failed (${r.status})`);
+      const res = (await r.json()) as {purged_count: number; reclaimed_bytes: number};
+      onNotify(
+        `Wiped ${res.purged_count} swap backup(s) (${formatGb(res.reclaimed_bytes)} reclaimed on C:)`,
+        'success',
+      );
+      await loadAll(true);
+      onRefreshSystemInfo();
+    } catch (err) {
+      onNotify(err instanceof Error ? err.message : 'Failed to wipe backups', 'danger');
+    } finally {
+      setPurgingAll(false);
+    }
+  };
+
   return (
     <section aria-label="Jobs and Rollback workspace" className="space-y-6">
       <div className="flex flex-wrap items-center justify-between gap-3">
@@ -167,14 +269,43 @@ export function JobsAndRollback({
           </p>
         </div>
 
-        <button
-          type="button"
-          onClick={() => void loadAll(false)}
-          className="fluent-btn-secondary h-[34px] px-3 text-[12px] font-medium inline-flex items-center gap-1.5 cursor-pointer"
-        >
-          <RefreshCw className="h-3.5 w-3.5" aria-hidden="true" />
-          <span>Refresh</span>
-        </button>
+        <div className="flex flex-wrap items-center gap-2">
+          <button
+            type="button"
+            onClick={() => void handleToggleAutoWipe()}
+            className={cn(
+              'h-[34px] px-3 text-[12px] font-medium inline-flex items-center gap-1.5 cursor-pointer border',
+              autoWipeBackups
+                ? 'border-warning bg-warning/15 text-warning'
+                : 'fluent-btn-secondary',
+            )}
+            title="Automatically delete C: staging backup right after a verified Movie/TV swap to D:"
+          >
+            <span>{autoWipeBackups ? 'Auto-Wipe Swap Backups: ON' : 'Auto-Wipe Swap Backups: OFF'}</span>
+          </button>
+          {backupJobs.length > 0 && (
+            <button
+              type="button"
+              disabled={purgingAll}
+              onClick={() => void handlePurgeAllBackups()}
+              className="h-[34px] px-3 text-[12px] font-medium inline-flex items-center gap-1.5 cursor-pointer border border-danger-border bg-danger-surface text-danger hover:opacity-90 disabled:opacity-50"
+            >
+              <span>
+                {purgingAll
+                  ? 'Wiping...'
+                  : `Wipe All Backups (${backupJobs.length} | ${formatGb(reclaimableBytes)})`}
+              </span>
+            </button>
+          )}
+          <button
+            type="button"
+            onClick={() => void loadAll(false)}
+            className="fluent-btn-secondary h-[34px] px-3 text-[12px] font-medium inline-flex items-center gap-1.5 cursor-pointer"
+          >
+            <RefreshCw className="h-3.5 w-3.5" aria-hidden="true" />
+            <span>Refresh</span>
+          </button>
+        </div>
       </div>
 
       {/* Live FFmpeg Queue */}
@@ -201,7 +332,57 @@ export function JobsAndRollback({
               const activeStage = (job.stage || job.status || '').toLowerCase();
               const isActive = job.status === 'running' || job.status === 'queued';
               const busy = busyJobId === job.id;
-              return (
+              useEffect(() => {
+    fetch('/api/video/backups/prefs')
+      .then((r) => (r.ok ? r.json() : null))
+      .then((d: {auto_wipe_backup_after_swap?: boolean} | null) => {
+        if (d) setAutoWipeBackups(Boolean(d.auto_wipe_backup_after_swap));
+      })
+      .catch(() => {});
+  }, []);
+
+  const handleToggleAutoWipe = async () => {
+    const next = !autoWipeBackups;
+    try {
+      const r = await fetch('/api/video/backups/prefs', {
+        method: 'PUT',
+        headers: {'Content-Type': 'application/json'},
+        body: JSON.stringify({auto_wipe_backup_after_swap: next}),
+      });
+      if (!r.ok) throw new Error(`Request failed (${r.status})`);
+      setAutoWipeBackups(next);
+      onNotify(
+        next
+          ? 'Auto-wipe enabled: verified Movie/TV swap backups on C: will delete right after swap'
+          : 'Auto-wipe disabled: Movie/TV swap backups will be kept on C: until deleted',
+        'info',
+      );
+    } catch (err) {
+      onNotify(err instanceof Error ? err.message : 'Unable to update backup preference', 'danger');
+    }
+  };
+
+  const handlePurgeAllBackups = async () => {
+    if (backupJobs.length === 0 || purgingAll) return;
+    setPurgingAll(true);
+    try {
+      const r = await fetch('/api/video/backups/purge', {method: 'DELETE'});
+      if (!r.ok) throw new Error(`Purge failed (${r.status})`);
+      const res = (await r.json()) as {purged_count: number; reclaimed_bytes: number};
+      onNotify(
+        `Wiped ${res.purged_count} swap backup(s) (${formatGb(res.reclaimed_bytes)} reclaimed on C:)`,
+        'success',
+      );
+      await loadAll(true);
+      onRefreshSystemInfo();
+    } catch (err) {
+      onNotify(err instanceof Error ? err.message : 'Failed to wipe backups', 'danger');
+    } finally {
+      setPurgingAll(false);
+    }
+  };
+
+  return (
                 <div key={job.id} className="p-4 space-y-3">
                   <div className="flex flex-wrap items-start justify-between gap-3">
                     <div className="min-w-0 space-y-0.5">
@@ -243,7 +424,57 @@ export function JobsAndRollback({
                       const done =
                         job.status === 'completed' ||
                         PIPELINE_STAGES.findIndex((s) => activeStage.includes(s)) > idx;
-                      return (
+                      useEffect(() => {
+    fetch('/api/video/backups/prefs')
+      .then((r) => (r.ok ? r.json() : null))
+      .then((d: {auto_wipe_backup_after_swap?: boolean} | null) => {
+        if (d) setAutoWipeBackups(Boolean(d.auto_wipe_backup_after_swap));
+      })
+      .catch(() => {});
+  }, []);
+
+  const handleToggleAutoWipe = async () => {
+    const next = !autoWipeBackups;
+    try {
+      const r = await fetch('/api/video/backups/prefs', {
+        method: 'PUT',
+        headers: {'Content-Type': 'application/json'},
+        body: JSON.stringify({auto_wipe_backup_after_swap: next}),
+      });
+      if (!r.ok) throw new Error(`Request failed (${r.status})`);
+      setAutoWipeBackups(next);
+      onNotify(
+        next
+          ? 'Auto-wipe enabled: verified Movie/TV swap backups on C: will delete right after swap'
+          : 'Auto-wipe disabled: Movie/TV swap backups will be kept on C: until deleted',
+        'info',
+      );
+    } catch (err) {
+      onNotify(err instanceof Error ? err.message : 'Unable to update backup preference', 'danger');
+    }
+  };
+
+  const handlePurgeAllBackups = async () => {
+    if (backupJobs.length === 0 || purgingAll) return;
+    setPurgingAll(true);
+    try {
+      const r = await fetch('/api/video/backups/purge', {method: 'DELETE'});
+      if (!r.ok) throw new Error(`Purge failed (${r.status})`);
+      const res = (await r.json()) as {purged_count: number; reclaimed_bytes: number};
+      onNotify(
+        `Wiped ${res.purged_count} swap backup(s) (${formatGb(res.reclaimed_bytes)} reclaimed on C:)`,
+        'success',
+      );
+      await loadAll(true);
+      onRefreshSystemInfo();
+    } catch (err) {
+      onNotify(err instanceof Error ? err.message : 'Failed to wipe backups', 'danger');
+    } finally {
+      setPurgingAll(false);
+    }
+  };
+
+  return (
                         <span
                           key={stageName}
                           className={cn(
@@ -329,7 +560,57 @@ export function JobsAndRollback({
               <tbody className="divide-y divide-border">
                 {backupJobs.map((job) => {
                   const busy = busyJobId === job.id;
-                  return (
+                  useEffect(() => {
+    fetch('/api/video/backups/prefs')
+      .then((r) => (r.ok ? r.json() : null))
+      .then((d: {auto_wipe_backup_after_swap?: boolean} | null) => {
+        if (d) setAutoWipeBackups(Boolean(d.auto_wipe_backup_after_swap));
+      })
+      .catch(() => {});
+  }, []);
+
+  const handleToggleAutoWipe = async () => {
+    const next = !autoWipeBackups;
+    try {
+      const r = await fetch('/api/video/backups/prefs', {
+        method: 'PUT',
+        headers: {'Content-Type': 'application/json'},
+        body: JSON.stringify({auto_wipe_backup_after_swap: next}),
+      });
+      if (!r.ok) throw new Error(`Request failed (${r.status})`);
+      setAutoWipeBackups(next);
+      onNotify(
+        next
+          ? 'Auto-wipe enabled: verified Movie/TV swap backups on C: will delete right after swap'
+          : 'Auto-wipe disabled: Movie/TV swap backups will be kept on C: until deleted',
+        'info',
+      );
+    } catch (err) {
+      onNotify(err instanceof Error ? err.message : 'Unable to update backup preference', 'danger');
+    }
+  };
+
+  const handlePurgeAllBackups = async () => {
+    if (backupJobs.length === 0 || purgingAll) return;
+    setPurgingAll(true);
+    try {
+      const r = await fetch('/api/video/backups/purge', {method: 'DELETE'});
+      if (!r.ok) throw new Error(`Purge failed (${r.status})`);
+      const res = (await r.json()) as {purged_count: number; reclaimed_bytes: number};
+      onNotify(
+        `Wiped ${res.purged_count} swap backup(s) (${formatGb(res.reclaimed_bytes)} reclaimed on C:)`,
+        'success',
+      );
+      await loadAll(true);
+      onRefreshSystemInfo();
+    } catch (err) {
+      onNotify(err instanceof Error ? err.message : 'Failed to wipe backups', 'danger');
+    } finally {
+      setPurgingAll(false);
+    }
+  };
+
+  return (
                     <tr key={`bk-${job.id}`} className="hover:bg-[var(--fluent-layer-1-hover)]">
                       <td className="py-2.5 pl-4 pr-3">
                         <div className="font-medium text-foreground">
@@ -406,7 +687,57 @@ export function JobsAndRollback({
                   const canRollback =
                     batch.status !== 'rolled_back' && batch.status !== 'running';
                   const busy = busyMusicBatchId === batch.id;
-                  return (
+                  useEffect(() => {
+    fetch('/api/video/backups/prefs')
+      .then((r) => (r.ok ? r.json() : null))
+      .then((d: {auto_wipe_backup_after_swap?: boolean} | null) => {
+        if (d) setAutoWipeBackups(Boolean(d.auto_wipe_backup_after_swap));
+      })
+      .catch(() => {});
+  }, []);
+
+  const handleToggleAutoWipe = async () => {
+    const next = !autoWipeBackups;
+    try {
+      const r = await fetch('/api/video/backups/prefs', {
+        method: 'PUT',
+        headers: {'Content-Type': 'application/json'},
+        body: JSON.stringify({auto_wipe_backup_after_swap: next}),
+      });
+      if (!r.ok) throw new Error(`Request failed (${r.status})`);
+      setAutoWipeBackups(next);
+      onNotify(
+        next
+          ? 'Auto-wipe enabled: verified Movie/TV swap backups on C: will delete right after swap'
+          : 'Auto-wipe disabled: Movie/TV swap backups will be kept on C: until deleted',
+        'info',
+      );
+    } catch (err) {
+      onNotify(err instanceof Error ? err.message : 'Unable to update backup preference', 'danger');
+    }
+  };
+
+  const handlePurgeAllBackups = async () => {
+    if (backupJobs.length === 0 || purgingAll) return;
+    setPurgingAll(true);
+    try {
+      const r = await fetch('/api/video/backups/purge', {method: 'DELETE'});
+      if (!r.ok) throw new Error(`Purge failed (${r.status})`);
+      const res = (await r.json()) as {purged_count: number; reclaimed_bytes: number};
+      onNotify(
+        `Wiped ${res.purged_count} swap backup(s) (${formatGb(res.reclaimed_bytes)} reclaimed on C:)`,
+        'success',
+      );
+      await loadAll(true);
+      onRefreshSystemInfo();
+    } catch (err) {
+      onNotify(err instanceof Error ? err.message : 'Failed to wipe backups', 'danger');
+    } finally {
+      setPurgingAll(false);
+    }
+  };
+
+  return (
                     <tr key={batch.id} className="hover:bg-[var(--fluent-layer-1-hover)]">
                       <td className="py-2.5 pl-4 pr-3 font-medium text-foreground">
                         #{batch.id}{' '}

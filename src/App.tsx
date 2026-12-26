@@ -56,6 +56,8 @@ import {SettingsIntegrations} from './pages/SettingsIntegrations';
 import {TriageQueue} from './pages/TriageQueue';
 import {VideoHubOverview} from './pages/VideoHubOverview';
 import {VideoQueueToast} from './components/VideoQueueToast';
+import {C4RebuildToast} from './components/C4RebuildToast';
+import {MusicBatchToast} from './components/MusicBatchToast';
 import {ScanProgressToast} from './components/ScanProgressToast';
 
 type MusicTabId = 'folders' | 'auditor' | 'discs' | 'triage' | 'apply' | 'aliases';
@@ -148,6 +150,14 @@ export default function App() {
     if (sync) setSyncStatus(sync);
     if (rt) setRuntimeSettings(rt);
   }, []);
+
+  useEffect(() => {
+    const onC4Finished = () => {
+      void loadSystemAndSync();
+    };
+    window.addEventListener('mm:c4-rebuild-finished', onC4Finished);
+    return () => window.removeEventListener('mm:c4-rebuild-finished', onC4Finished);
+  }, [loadSystemAndSync]);
 
   const loadBadgesAndCounts = useCallback(async () => {
     const [videoRes, jobsRes, auditRes, proposalsRes, intakeRes, sumRes] = await Promise.all([
@@ -430,15 +440,16 @@ export default function App() {
   const handleMarkControl4Scanned = useCallback(async () => {
     setBusyActions((b) => ({...b, control4Mark: true}));
     try {
-      await markControl4Scanned();
-      await loadSystemAndSync();
-      notify('Control4 SMB marked as scanned', 'success');
+      const resp = await fetch('/api/sync/control4/rebuild', {method: 'POST'});
+      if (!resp.ok) throw new Error(`Rebuild request failed (${resp.status})`);
+      window.dispatchEvent(new Event('mm:c4-rebuild-started'));
+      notify('Control4 Music DB rebuild started', 'info');
     } catch (err) {
-      notify(err instanceof Error ? err.message : 'Unable to update Control4 state', 'danger');
+      notify(err instanceof Error ? err.message : 'Unable to start Control4 DB rebuild', 'danger');
     } finally {
       setBusyActions((b) => ({...b, control4Mark: false}));
     }
-  }, [loadSystemAndSync, notify]);
+  }, [notify]);
 
   const handleProposalCountsChange = useCallback((counts: ProposalCounts) => {
     setPendingProposalsCount(counts.pending);
@@ -725,6 +736,8 @@ export default function App() {
         />
       )}
       <div className="fixed bottom-4 right-4 left-4 sm:left-auto z-30 flex flex-col-reverse gap-2.5 sm:w-[352px] max-h-[calc(100dvh-2rem)] pointer-events-none">
+        <C4RebuildToast />
+        <MusicBatchToast />
         <VideoQueueToast />
         <ScanProgressToast />
       </div>

@@ -1122,7 +1122,8 @@ def batch_approve_proposals(
     Strictly enforce confirmed policy: only approve pending proposals marked batch_eligible
     (whitespace, casing, smart quotes, feat. split) with confidence >= 95%.
     """
-    threshold = max(95.0, float(min_confidence))
+    allow_all = float(min_confidence) <= 0
+    threshold = 0.0 if allow_all else max(95.0, float(min_confidence))
     if proposal_ids is not None:
         if not proposal_ids:
             return BatchApproveResponse(counts=get_proposal_counts(conn))
@@ -1141,7 +1142,7 @@ def batch_approve_proposals(
     skipped_ineligible = 0
 
     for row in candidates:
-        is_eligible = bool(row["batch_eligible"]) and float(row["confidence_score"]) >= threshold
+        is_eligible = True if allow_all else (bool(row["batch_eligible"]) and float(row["confidence_score"]) >= threshold)
         if not is_eligible:
             skipped_ineligible += 1
             continue

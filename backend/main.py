@@ -103,6 +103,8 @@ from .proposals import (
 from .rollback import (
     build_execution_preflight,
     execute_approved_batch,
+    finish_atomic_batch_live,
+    get_atomic_batch_live,
     get_execution_batch,
     get_music_rollback_batch,
     list_execution_batches,
@@ -126,6 +128,7 @@ from .sync import (
     get_sync_status,
     mark_control4_scanned,
 )
+from .c4_rebuild import get_c4_rebuild_status, start_c4_rebuild
 from .video_auditor import (
     get_video_plan,
     list_video_library,
@@ -135,6 +138,9 @@ from .video_auditor import (
 from .video_worker import (
     InsufficientDiskSpaceError,
     delete_job_backup,
+    get_auto_wipe_backup_pref,
+    purge_all_video_backups,
+    set_auto_wipe_backup_pref,
     enqueue_video_jobs,
     get_video_job,
     get_video_worker,
@@ -794,6 +800,10 @@ def api_delete_alias(alias_id: int) -> dict[str, bool]:
 # ---------------------------------------------------------------------------
 
 
+@app.get("/api/batches/live")
+def api_batches_live() -> dict:
+    return get_atomic_batch_live()
+
 @app.get("/api/batches/preflight", response_model=ExecutionPreflightResponse)
 def api_batches_preflight() -> ExecutionPreflightResponse:
     with db_session() as conn:
@@ -807,13 +817,26 @@ def api_execute_batch(
     req = payload or ExecuteBatchRequest()
     with db_session() as conn:
         try:
-            return execute_approved_batch(
-                conn,
-                proposal_ids=req.proposal_ids,
-                optimize_artwork=req.optimize_artwork,
-                mirror_control4=req.mirror_control4,
-                relocate_files=req.relocate_files,
-            )
+            try:
+                _res = execute_approved_batch(
+                    conn,
+                    proposal_ids=req.proposal_ids,
+                    optimize_artwork=req.optimize_artwork,
+                    mirror_control4=req.mirror_control4,
+                    relocate_files=req.relocate_files,
+                )
+                finish_atomic_batch_live(
+                    _res.status,
+                    batch_id=_res.id,
+                    total=_res.total_items,
+                    succeeded=_res.succeeded_items,
+                    failed=_res.failed_items,
+                    art_optimized=_res.artwork_optimized_count,
+                )
+                return _res
+            except Exception as _exc:
+                finish_atomic_batch_live("failed", error=str(_exc))
+                raise
         except PermissionError as exc:
             raise HTTPException(status_code=403, detail=str(exc)) from exc
         except ValueError as exc:
@@ -963,6 +986,17 @@ async def api_sync_jellyfin() -> JellyfinSyncResponse:
 @app.post("/api/sync/control4/mark-scanned", response_model=Control4AckResponse)
 def api_sync_control4_mark_scanned() -> Control4AckResponse:
     return Control4AckResponse(**mark_control4_scanned(db_path=get_db_path()))
+
+@app.post("/api/sync/control4/rebuild")
+def api_sync_control4_rebuild() -> dict:
+    return start_c4_rebuild(
+        on_complete=lambda: mark_control4_scanned(db_path=get_db_path())
+    )
+
+
+@app.get("/api/sync/control4/rebuild/status")
+def api_sync_control4_rebuild_status() -> dict:
+    return get_c4_rebuild_status()
 
 
 # ---------------------------------------------------------------------------
@@ -1203,6 +1237,21 @@ def api_rollback_video_job(job_id: int) -> VideoJobRollbackResponse:
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
 
+
+
+@app.get("/api/video/backups/prefs")
+def api_get_video_backup_prefs() -> dict:
+    return {"auto_wipe_backup_after_swap": get_auto_wipe_backup_pref()}
+
+
+@app.put("/api/video/backups/prefs")
+def api_set_video_backup_prefs(payload: dict) -> dict:
+    return set_auto_wipe_backup_pref(bool(payload.get("auto_wipe_backup_after_swap", False)))
+
+
+@app.delete("/api/video/backups/purge")
+def api_purge_video_backups() -> dict:
+    return purge_all_video_backups(db_path=get_db_path())
 
 @app.delete("/api/video/jobs/{job_id}/backup", response_model=VideoJobBackupDeleteResponse)
 def api_delete_video_job_backup(job_id: int) -> VideoJobBackupDeleteResponse:

@@ -123,6 +123,7 @@ export function ExecuteBatch({
   const [executing, setExecuting] = useState(false);
   const [lastBatch, setLastBatch] = useState<ExecutionBatchRecord | null>(null);
   const [logExpanded, setLogExpanded] = useState(true);
+  const [proposalsExpanded, setProposalsExpanded] = useState(false);
   const [stagedAnomalies, setStagedAnomalies] = useState<StagedAnomalyItem[]>(() => getStagedAnomalies());
   const [anomalyNotice, setAnomalyNotice] = useState<string | null>(null);
 
@@ -159,23 +160,77 @@ export function ExecuteBatch({
     setAnomalyNotice(null);
     try {
       if (stagedAnomalies.length > 0) {
+        const count = stagedAnomalies.length;
         const res = await applyMusicFindings({
           finding_ids: stagedAnomalies.map((x) => x.id),
           trigger_jellyfin_refresh: true,
           strip_mb_ids: true,
         });
+        window.dispatchEvent(new Event('mm:music-batch-started'));
         clearStagedAnomalies();
         setStagedAnomalies([]);
         setAnomalyNotice(
-          `Applied ${stagedAnomalies.length} queued anomaly fix(es) in rollback batch #${res.batch_id} (${res.succeeded_items ?? res.total_items} file(s)).`,
+          `Started rollback batch #${res.batch_id} for ${count} anomaly fix(es)...`,
         );
+        for (let attempt = 0; attempt < 300; attempt++) {
+          await new Promise((r) => window.setTimeout(r, 1000));
+          const pollResp = await fetch(`/api/music/rollback/${res.batch_id}`);
+          if (!pollResp.ok) break;
+          const status = (await pollResp.json()) as {
+            status?: string;
+            total_items?: number;
+            processed_items?: number;
+            succeeded_items?: number;
+            skipped_items?: number;
+            failed_items?: number;
+            progress_pct?: number;
+            jellyfin_refresh_status?: string | null;
+          };
+          const done = status.processed_items ?? 0;
+          const total = status.total_items ?? 0;
+          const ok = status.succeeded_items ?? 0;
+          const skip = status.skipped_items ?? 0;
+          const fail = status.failed_items ?? 0;
+          const pct = typeof status.progress_pct === 'number' ? ` (${status.progress_pct.toFixed(0)}%)` : '';
+          if (status.status === 'completed' || status.status === 'failed') {
+            const jf = status.jellyfin_refresh_status ? ` | Jellyfin: ${status.jellyfin_refresh_status}` : '';
+            setAnomalyNotice(
+              `Batch #${res.batch_id} ${status.status}: ${ok} updated, ${skip} skipped, ${fail} failed (${total} track(s))${jf}.`,
+            );
+            break;
+          }
+          setAnomalyNotice(
+            `Batch #${res.batch_id} running: ${done}/${total} tracks${pct} (${ok} updated, ${skip} skipped, ${fail} failed)...`,
+          );
+        }
       }
       if (readyProposalsCount > 0) {
+        const trackTotal = preflight?.total_tracks ?? readyProposalsCount;
+        window.dispatchEvent(
+          new CustomEvent('mm:atomic-batch-state', {
+            detail: {
+              id: `atomic-${Date.now()}`,
+              status: 'running',
+              title: `Executing Atomic Batch (${readyProposalsCount} proposals)`,
+              detail: `Snapshotting & writing ${trackTotal} track(s)...`,
+            },
+          }),
+        );
         const batch = await executeBatch({
           optimize_artwork: optimizeArtwork,
           mirror_control4: mirrorControl4,
           relocate_files: relocateFiles,
         });
+        window.dispatchEvent(
+          new CustomEvent('mm:atomic-batch-state', {
+            detail: {
+              id: `atomic-${batch.id}`,
+              status: batch.status === 'failed' ? 'failed' : 'completed',
+              title: `Atomic Batch #${batch.id} ${batch.status === 'failed' ? 'Failed' : 'Complete'}`,
+              detail: `${batch.processed_tracks ?? trackTotal} track(s) processed | status: ${batch.status}`,
+            },
+          }),
+        );
         setLastBatch(batch);
         setLogExpanded(true);
       }
@@ -463,22 +518,32 @@ export function ExecuteBatch({
               />
             </div>
 
-            {/* Queued Proposals List */}
+            {/* Queued Proposals List (Collapsible) */}
             {preflight && preflight.proposals.length > 0 && (
               <div className="border border-border bg-background">
-                <div className="flex items-center justify-between gap-4 border-b border-border bg-surface px-5 py-3">
-                  <span className="text-[13px] font-medium text-foreground">
-                    Queued Proposals
+                <button
+                  type="button"
+                  onClick={() => setProposalsExpanded((v) => !v)}
+                  aria-expanded={proposalsExpanded}
+                  className="w-full flex items-center justify-between gap-4 border-b border-border bg-surface px-5 py-3 text-left cursor-pointer hover:bg-background/60 transition-colors"
+                >
+                  <span className="inline-flex items-center gap-2 text-[13px] font-medium text-foreground">
+                    {proposalsExpanded ? (
+                      <ChevronDown className="h-4 w-4 text-muted-foreground" aria-hidden="true" />
+                    ) : (
+                      <ChevronRight className="h-4 w-4 text-muted-foreground" aria-hidden="true" />
+                    )}
+                    <span>Queued Proposals</span>
                   </span>
                   <span className="font-mono text-[12px] tabular-nums text-muted-foreground">
                     {preflight.proposals.length} proposal
-                    {preflight.proposals.length === 1 ? '' : 's'} ·{' '}
-                    {preflight.total_tracks} track
-                    {preflight.total_tracks === 1 ? '' : 's'}
+                    {preflight.proposals.length === 1 ? '' : 's'} | {preflight.total_tracks} track
+                    {preflight.total_tracks === 1 ? '' : 's'} ({proposalsExpanded ? 'Hide' : 'Show'})
                   </span>
-                </div>
+                </button>
 
-                <ul className="divide-y divide-border">
+                {proposalsExpanded && (
+                <ul className="divide-y divide-border max-h-72 overflow-y-auto">
                   {preflight.proposals.map((prop) => (
                     <li
                       key={prop.id}
@@ -503,6 +568,7 @@ export function ExecuteBatch({
                     </li>
                   ))}
                 </ul>
+                )}
               </div>
             )}
 

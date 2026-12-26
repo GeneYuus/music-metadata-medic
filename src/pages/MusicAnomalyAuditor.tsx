@@ -105,7 +105,9 @@ export function MusicAnomalyAuditor({
   const [running, setRunning] = useState(false);
   const [applyingSelected, setApplyingSelected] = useState(false);
   const [applyStatusMessage, setApplyStatusMessage] = useState<string | null>(null);
-  const [selectedIds, setSelectedIds] = useState<Set<number>>(() => new Set());
+  const [selectedMap, setSelectedMap] = useState(() => new Map<number, MusicAuditFindingRecord>());
+  const [selectingAll, setSelectingAll] = useState(false);
+  const selectedIds = selectedMap;
   const [mutatingId, setMutatingId] = useState<number | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [expandedIds, setExpandedIds] = useState<Set<number>>(() => new Set());
@@ -212,30 +214,80 @@ export function MusicAnomalyAuditor({
   const mediumCount = counts?.by_severity.MEDIUM ?? 0;
   const lowCount = counts?.by_severity.LOW ?? 0;
 
-  const toggleSelectFinding = (id: number) => {
-    setSelectedIds((prev) => {
-      const next = new Set(prev);
-      if (next.has(id)) next.delete(id);
-      else next.add(id);
+  const openPageItems = items.filter((f) => f.status === 'open');
+  const allPageSelected =
+    openPageItems.length > 0 && openPageItems.every((f) => selectedMap.has(f.id));
+
+  const toggleSelectFinding = (finding: MusicAuditFindingRecord) => {
+    setSelectedMap((prev) => {
+      const next = new Map(prev);
+      if (next.has(finding.id)) next.delete(finding.id);
+      else next.set(finding.id, finding);
       return next;
     });
   };
 
-  const handleSelectHighConfidence = () => {
-    const eligible = items
-      .filter(
-        (f) =>
-          f.status === 'open' &&
-          (f.severity === 'HIGH' ||
-            f.detector_code === 'SINGLE_ARTIST_AA_MISMATCH' ||
-            f.detector_code === 'CATALOG_OR_DATE_IN_AA'),
-      )
-      .map((f) => f.id);
-    setSelectedIds(new Set(eligible));
+  const toggleSelectPage = () => {
+    setSelectedMap((prev) => {
+      const next = new Map(prev);
+      if (allPageSelected) {
+        for (const f of openPageItems) next.delete(f.id);
+      } else {
+        for (const f of openPageItems) next.set(f.id, f);
+      }
+      return next;
+    });
   };
 
-  const handleApplySelected = async () => {
-    const picked = items.filter((f) => selectedIds.has(f.id));
+  const handleSelectAllMatching = async () => {
+    setSelectingAll(true);
+    setError(null);
+    try {
+      const next = new Map<number, MusicAuditFindingRecord>();
+      const totalPages = Math.max(1, data?.total_pages ?? 1);
+      for (let p = 1; p <= totalPages; p++) {
+        const res =
+          p === page && data
+            ? data
+            : await fetchMusicAuditFindings({
+                status: 'open',
+                severity: severityFilter,
+                code: codeFilter,
+                q: debouncedSearch,
+                page: p,
+                pageSize: 50,
+              });
+        for (const f of res.items) {
+          if (f.status === 'open' && !stagedIds.has(f.id)) {
+            next.set(f.id, f);
+          }
+        }
+      }
+      setSelectedMap(next);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Unable to select all findings');
+    } finally {
+      setSelectingAll(false);
+    }
+  };
+
+  const handleSelectHighConfidence = () => {
+    const next = new Map<number, MusicAuditFindingRecord>();
+    for (const f of items) {
+      if (
+        f.status === 'open' &&
+        (f.severity === 'HIGH' ||
+          f.detector_code === 'SINGLE_ARTIST_AA_MISMATCH' ||
+          f.detector_code === 'CATALOG_OR_DATE_IN_AA')
+      ) {
+        next.set(f.id, f);
+      }
+    }
+    setSelectedMap(next);
+  };
+
+  const handleQueueSelected = () => {
+    const picked = Array.from(selectedMap.values());
     if (picked.length === 0) return;
     setError(null);
     const updated = addStagedAnomalies(
@@ -248,10 +300,67 @@ export function MusicAnomalyAuditor({
       })),
     );
     setStagedAnomalies(updated);
-    setSelectedIds(new Set());
+    setSelectedMap(new Map());
     setApplyStatusMessage(
       `Queued ${picked.length} anomaly fix(es) to Apply Batch (${updated.length} total waiting in Apply Batch).`,
     );
+  };
+
+  const handleApplySelected = async () => {
+    const picked = Array.from(selectedMap.values());
+    if (picked.length === 0) return;
+    setApplyingSelected(true);
+    setError(null);
+    setApplyStatusMessage(`Starting tag update batch for ${picked.length} finding(s)...`);
+    try {
+      const res = await applyMusicFindings({
+        finding_ids: picked.map((f) => f.id),
+        trigger_jellyfin_refresh: true,
+        strip_mb_ids: true,
+      });
+      window.dispatchEvent(new Event('mm:music-batch-started'));
+      setSelectedMap(new Map());
+      setApplyStatusMessage(
+        `Batch #${res.batch_id} started for ${picked.length} finding(s). Writing tags...`,
+      );
+      for (let attempt = 0; attempt < 300; attempt++) {
+        await new Promise((r) => window.setTimeout(r, 1000));
+        const pollResp = await fetch(`/api/music/rollback/${res.batch_id}`);
+        if (!pollResp.ok) break;
+        const status = (await pollResp.json()) as {
+          status?: string;
+          total_items?: number;
+          processed_items?: number;
+          succeeded_items?: number;
+          skipped_items?: number;
+          failed_items?: number;
+          progress_pct?: number;
+          jellyfin_refresh_status?: string | null;
+        };
+        const done = status.processed_items ?? 0;
+        const total = status.total_items ?? 0;
+        const ok = status.succeeded_items ?? 0;
+        const skip = status.skipped_items ?? 0;
+        const fail = status.failed_items ?? 0;
+        const pct = typeof status.progress_pct === 'number' ? ` (${status.progress_pct.toFixed(0)}%)` : '';
+        if (status.status === 'completed' || status.status === 'failed') {
+          const jf = status.jellyfin_refresh_status ? ` | Jellyfin: ${status.jellyfin_refresh_status}` : '';
+          setApplyStatusMessage(
+            `Batch #${res.batch_id} ${status.status}: ${ok} updated, ${skip} skipped, ${fail} failed (${total} track(s))${jf}.`,
+          );
+          break;
+        }
+        setApplyStatusMessage(
+          `Batch #${res.batch_id} running: ${done}/${total} tracks${pct} (${ok} updated, ${skip} skipped, ${fail} failed)...`,
+        );
+      }
+      await loadFindings();
+      onFindingsApplied?.();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Failed to apply selected anomaly fixes');
+    } finally {
+      setApplyingSelected(false);
+    }
   };
 
   return (
@@ -280,12 +389,25 @@ export function MusicAnomalyAuditor({
           )}
           <button
             type="button"
-            onClick={handleSelectHighConfidence}
-            disabled={items.length === 0}
+            onClick={() => {
+              if (selectedIds.size > 0) setSelectedMap(new Map());
+              else void handleSelectAllMatching();
+            }}
+            disabled={(openCount === 0 && selectedIds.size === 0) || selectingAll || applyingSelected}
             className="fluent-btn-secondary h-[34px] px-3 text-[12px] font-medium inline-flex items-center gap-1.5 whitespace-nowrap cursor-pointer disabled:opacity-45"
           >
-            <CheckCheck className="h-3.5 w-3.5" aria-hidden="true" />
-            <span>Select High-Confidence</span>
+            {selectedIds.size > 0 ? (
+              <X className="h-3.5 w-3.5" aria-hidden="true" />
+            ) : (
+              <CheckCheck className="h-3.5 w-3.5" aria-hidden="true" />
+            )}
+            <span>
+              {selectingAll
+                ? 'Selecting...'
+                : selectedIds.size > 0
+                  ? `Clear (${selectedIds.size})`
+                  : `Select All (${data?.total ?? openCount})`}
+            </span>
           </button>
           <button
             type="button"
@@ -295,7 +417,7 @@ export function MusicAnomalyAuditor({
           >
             <Play className="h-3.5 w-3.5" aria-hidden="true" />
             <span>
-              {`Queue to Apply Batch (${selectedIds.size})`}
+              {applyingSelected ? 'Applying...' : `Apply Tags (${selectedIds.size})`}
             </span>
           </button>
           <button
@@ -598,7 +720,27 @@ export function MusicAnomalyAuditor({
             <table className="w-full border-collapse text-left text-[13px]">
               <thead>
                 <tr className="border-b border-border bg-surface text-[12px] text-muted-foreground">
-                  <th className="py-2.5 pl-4 pr-3 font-medium">Severity &amp; Detector</th>
+                  <th className="py-2.5 pl-4 pr-3 font-medium">
+                    <div className="inline-flex items-center gap-2">
+                      <button
+                        type="button"
+                        role="checkbox"
+                        aria-checked={allPageSelected}
+                        aria-label="Select all findings on this page"
+                        disabled={openPageItems.length === 0 || applyingSelected}
+                        onClick={toggleSelectPage}
+                        className={cn(
+                          'h-4.5 w-4.5 rounded-[4px] border inline-flex items-center justify-center shrink-0 cursor-pointer disabled:opacity-30',
+                          allPageSelected
+                            ? 'bg-[var(--fluent-accent)] border-[var(--fluent-accent)] text-[var(--fluent-accent-fg)]'
+                            : 'border-border-strong bg-transparent',
+                        )}
+                      >
+                        {allPageSelected && <Check className="h-3 w-3" aria-hidden="true" />}
+                      </button>
+                      <span>Severity &amp; Detector</span>
+                    </div>
+                  </th>
                   <th className="py-2.5 px-3 font-medium">Finding &amp; Folder</th>
                   <th className="py-2.5 px-3 font-medium">Auto-Fix Proposal</th>
                   <th className="py-2.5 pl-3 pr-4 text-right font-medium">Action</th>
@@ -635,7 +777,7 @@ export function MusicAnomalyAuditor({
                             aria-checked={selectedIds.has(finding.id)}
                             aria-label={`Select finding ${finding.id}`}
                             disabled={finding.status !== 'open'}
-                            onClick={() => toggleSelectFinding(finding.id)}
+                            onClick={() => toggleSelectFinding(finding)}
                             className={cn(
                               'mt-0.5 h-4.5 w-4.5 rounded-[4px] border inline-flex items-center justify-center shrink-0 cursor-pointer disabled:opacity-30',
                               selectedIds.has(finding.id)

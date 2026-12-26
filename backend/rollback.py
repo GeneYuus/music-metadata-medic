@@ -263,6 +263,80 @@ def build_execution_preflight(
     )
 
 
+import time as _time
+import threading as _threading
+
+_ATOMIC_LIVE_LOCK = _threading.Lock()
+_ATOMIC_LIVE: dict[str, Any] = {
+    "status": "idle",
+    "batch_id": None,
+    "phase": "idle",
+    "processed": 0,
+    "total": 0,
+    "succeeded": 0,
+    "failed": 0,
+    "art_optimized": 0,
+    "progress_pct": 0.0,
+    "tracks_per_sec": 0.0,
+    "eta_seconds": None,
+    "current_file": "",
+    "started_monotonic": None,
+    "error": None,
+}
+
+
+def _update_atomic_live(**kwargs: Any) -> None:
+    with _ATOMIC_LIVE_LOCK:
+        _ATOMIC_LIVE.update(kwargs)
+        total = int(_ATOMIC_LIVE.get("total") or 0)
+        proc = int(_ATOMIC_LIVE.get("processed") or 0)
+        if total > 0 and _ATOMIC_LIVE.get("status") == "running":
+            _ATOMIC_LIVE["progress_pct"] = round(min(99.5, (proc / total) * 100.0), 1)
+            t0 = _ATOMIC_LIVE.get("started_monotonic")
+            if t0 and proc > 0:
+                elapsed = max(0.1, _time.monotonic() - float(t0))
+                rate = proc / elapsed
+                _ATOMIC_LIVE["tracks_per_sec"] = round(rate, 2)
+                rem = max(0, total - proc)
+                _ATOMIC_LIVE["eta_seconds"] = int(rem / rate) if rate > 0 else None
+
+
+def get_atomic_batch_live() -> dict[str, Any]:
+    with _ATOMIC_LIVE_LOCK:
+        out = dict(_ATOMIC_LIVE)
+        out.pop("started_monotonic", None)
+        return out
+
+
+def finish_atomic_batch_live(
+    status: str,
+    *,
+    batch_id: Optional[int] = None,
+    total: Optional[int] = None,
+    succeeded: Optional[int] = None,
+    failed: Optional[int] = None,
+    art_optimized: Optional[int] = None,
+    error: Optional[str] = None,
+) -> None:
+    with _ATOMIC_LIVE_LOCK:
+        if batch_id is not None:
+            _ATOMIC_LIVE["batch_id"] = batch_id
+        if total is not None:
+            _ATOMIC_LIVE["total"] = total
+            _ATOMIC_LIVE["processed"] = total
+        if succeeded is not None:
+            _ATOMIC_LIVE["succeeded"] = succeeded
+        if failed is not None:
+            _ATOMIC_LIVE["failed"] = failed
+        if art_optimized is not None:
+            _ATOMIC_LIVE["art_optimized"] = art_optimized
+        _ATOMIC_LIVE["status"] = status
+        _ATOMIC_LIVE["phase"] = "completed" if status != "failed" else "failed"
+        _ATOMIC_LIVE["progress_pct"] = 100.0 if status != "failed" else _ATOMIC_LIVE.get("progress_pct", 0.0)
+        _ATOMIC_LIVE["eta_seconds"] = 0
+        _ATOMIC_LIVE["current_file"] = ""
+        _ATOMIC_LIVE["error"] = error
+
 def execute_approved_batch(
     conn: sqlite3.Connection,
     *,
@@ -372,6 +446,22 @@ def execute_approved_batch(
     )
     batch_id = int(cur.lastrowid)
     conn.commit()
+    _update_atomic_live(
+        status="running",
+        batch_id=batch_id,
+        phase="writing_tags",
+        processed=0,
+        total=len(work_items),
+        succeeded=0,
+        failed=0,
+        art_optimized=0,
+        progress_pct=0.0,
+        tracks_per_sec=0.0,
+        eta_seconds=None,
+        current_file="Starting batch...",
+        started_monotonic=_time.monotonic(),
+        error=None,
+    )
 
     succeeded = 0
     failed = 0
@@ -381,7 +471,16 @@ def execute_approved_batch(
     mirrored_c4_paths: set[str] = set()
     pending_dir_cleanup: list[tuple[Path, Path, int]] = []  # (src_dir, dst_dir, rollback_item_id)
 
-    for work in work_items:
+    for _idx, work in enumerate(work_items, 1):
+        _rel_disp = "/".join(Path(work["current_path"]).parts[-3:])
+        _update_atomic_live(
+            phase="writing_tags",
+            processed=_idx - 1,
+            succeeded=succeeded,
+            failed=failed,
+            art_optimized=art_opt_count,
+            current_file=_rel_disp,
+        )
         executed_at = _utc_now()
         lib_root_label = work["library_root"]
         root_path = root_lookup[lib_root_label]
@@ -655,6 +754,14 @@ def execute_approved_batch(
                 )
             conn.commit()
 
+    _update_atomic_live(
+        phase="finalizing",
+        processed=len(work_items),
+        succeeded=succeeded,
+        failed=failed,
+        art_optimized=art_opt_count,
+        current_file="Relocating sidecars & finalizing batch...",
+    )
     # 6. RELOCATE ALBUM ART SIDECARS & PRUNE EMPTIED SOURCE DIRECTORIES
     processed_src_dirs: set[Path] = set()
     for src_dir, dst_dir, rb_id in pending_dir_cleanup:
@@ -1033,6 +1140,41 @@ def _row_to_music_rollback_batch(
     }
 
 
+def _unwrap_tag_value(val: Any) -> Any:
+    import ast
+    cur = val
+    for _ in range(20):
+        if isinstance(cur, dict):
+            if "to" in cur:
+                cur = cur["to"]
+                continue
+            if "value" in cur:
+                cur = cur["value"]
+                continue
+            if "target" in cur:
+                cur = cur["target"]
+                continue
+            return None
+        if isinstance(cur, str):
+            s = cur.strip()
+            if s.startswith("{") and s.endswith("}") and ("'from'" in s or '"from"' in s) and ("'to'" in s or '"to"' in s):
+                parsed = None
+                try:
+                    parsed = json.loads(s)
+                except Exception:
+                    try:
+                        parsed = ast.literal_eval(s)
+                    except Exception:
+                        parsed = None
+                if isinstance(parsed, dict) and ("to" in parsed or "value" in parsed or "target" in parsed):
+                    cur = parsed
+                    continue
+        break
+    if isinstance(cur, (dict, list)):
+        return None
+    return cur
+
+
 def _extract_tags_from_diff(diff: dict[str, Any]) -> dict[str, Any]:
     tags: dict[str, Any] = {}
     key_map = (
@@ -1048,8 +1190,10 @@ def _extract_tags_from_diff(diff: dict[str, Any]) -> dict[str, Any]:
     for canonical, candidates in key_map:
         for cand in candidates:
             if cand in diff and diff[cand] is not None:
-                tags[canonical] = diff[cand]
-                break
+                clean = _unwrap_tag_value(diff[cand])
+                if clean is not None:
+                    tags[canonical] = clean
+                    break
     return tags
 
 
@@ -1722,6 +1866,23 @@ def execute_music_apply_batch(
     return result
 
 
+def _run_music_apply_worker_safe(batch_id: int, work_items: list[dict[str, Any]], **kwargs: Any) -> None:
+    import traceback as _tb
+    try:
+        execute_music_apply_batch(batch_id, work_items, **kwargs)
+    except Exception as _exc:
+        print(f"[MM] Music apply batch #{batch_id} crashed: {_exc}", flush=True)
+        _tb.print_exc()
+        try:
+            _db = kwargs.get("db_path")
+            with db_write_session(_db) as _wconn:
+                _wconn.execute(
+                    "UPDATE music_rollback_batches SET status='failed', completed_at=? WHERE id=? AND status IN ('in_progress','queued','running')",
+                    (_utc_now(), batch_id),
+                )
+        except Exception:
+            pass
+
 def start_music_apply_job(
     *,
     db_path: Optional[Path] = None,
@@ -1773,7 +1934,7 @@ def start_music_apply_job(
         )
 
     worker = threading.Thread(
-        target=execute_music_apply_batch,
+        target=_run_music_apply_worker_safe,
         args=(batch_id, work_items),
         kwargs={
             "db_path": db_path,

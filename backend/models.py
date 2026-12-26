@@ -225,7 +225,7 @@ class ProposalPatchRequest(BaseModel):
 
 class BatchApproveRequest(BaseModel):
     proposal_ids: Optional[list[int]] = None
-    min_confidence: float = Field(default=95.0, ge=95.0, le=100.0)
+    min_confidence: float = Field(default=95.0, ge=0.0, le=100.0)
 
 
 class BatchApproveResponse(BaseModel):

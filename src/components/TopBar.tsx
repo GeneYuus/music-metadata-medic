@@ -233,8 +233,8 @@ export function TopBar({
             disabled={markingControl4}
             title={
               c4Dirty
-                ? 'Click to mark Control4 SMB library scanned'
-                : 'Control4 SMB is up to date'
+                ? 'Click to rebuild Control4 Music DB (MM_Clean_Music.c4p)'
+                : 'Control4 Music DB synced (click to rebuild)'
             }
             className={cn(
               'h-[32px] px-2.5 inline-flex items-center gap-1.5 text-[12px] rounded-[6px] border whitespace-nowrap shrink-0 cursor-pointer transition-colors',

@@ -159,30 +159,21 @@ export function SyncStatusBar({syncVersion}: SyncStatusBarProps) {
           </div>
         </div>
 
-        {/* Right: Inline Control4 Media Manager rescan checklist reminder */}
+        {/* Right: Control4 Clean Music DB Rebuild Trigger */}
         <div className="flex items-center gap-3 shrink-0">
           <button
             type="button"
-            role="checkbox"
-            aria-checked={control4Checked}
-            aria-label="Control4 Media Manager rescan completed"
-            onClick={handleToggleControl4Checklist}
-            className="archival-tab-transition inline-flex items-center gap-2.5 text-left text-[12px] text-foreground-secondary hover:text-foreground cursor-pointer"
+            onClick={async () => {
+              try {
+                const r = await fetch('/api/sync/control4/rebuild', {method: 'POST'});
+                if (r.ok) window.dispatchEvent(new Event('mm:c4-rebuild-started'));
+              } catch {
+                // handled by toast
+              }
+            }}
+            className="inline-flex items-center gap-1.5 border border-border-side bg-background px-2.5 py-1 text-[12px] font-medium text-foreground hover:border-border-strong cursor-pointer whitespace-nowrap"
           >
-            <span
-              aria-hidden="true"
-              className={cn(
-                'flex h-4 w-4 shrink-0 items-center justify-center border transition-colors',
-                control4Checked
-                  ? 'border-accent bg-accent text-accent-foreground'
-                  : 'border-border-strong bg-background',
-              )}
-            >
-              {control4Checked && <Check className="h-3 w-3" strokeWidth={2.25} />}
-            </span>
-            <span className={cn(control4Checked && 'line-through text-muted-foreground')}>
-              Control4 Media Manager: Update media database if file tags have changed
-            </span>
+            <span>Rebuild Control4 Music DB</span>
           </button>
         </div>
       </div>

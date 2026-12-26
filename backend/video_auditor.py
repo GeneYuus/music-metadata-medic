@@ -123,6 +123,8 @@ def infer_title_and_year(file_path: Path, library_type: str) -> tuple[str, Optio
     if not clean_title:
         clean_title = stem
     clean_title = re.sub(r"[._]+", " ", clean_title).strip()
+    if clean_title.lower() in {"movies", "tv", "media", ""}:
+        clean_title = re.sub(r"[._]+", " ", stem).strip()
     return clean_title, year
 
 
@@ -326,11 +328,12 @@ def _check_video_stream_roku_compat(stream: dict[str, Any]) -> tuple[bool, Optio
         return True, None, None
 
     if codec in {"hevc", "h265"}:
-        if level is not None and level > 51:
+        hevc_level = (level / 30.0) if (level is not None and level > 20) else (level / 10.0 if level is not None else None)
+        if hevc_level is not None and hevc_level > 5.15:
             return (
                 False,
                 "VIDEO_LEVEL_UNSUPPORTED",
-                f"HEVC level {level / 10:.1f} exceeds Roku maximum Level 5.1.",
+                f"HEVC level {hevc_level:.1f} exceeds Roku maximum Level 5.1.",
             )
         # Check Dolby Vision Profile 7 without HDR10 base fallback
         for sd in side_data:
@@ -791,12 +794,13 @@ def evaluate_video_and_build_plan(
             )
 
     for extra_v in extra_video_streams:
-        needs_remux = True
         is_cover = _is_cover_art_stream(extra_v)
+        if not is_cover:
+            needs_remux = True
         findings.append(
             {
                 "code": "COVER_ART_VIDEO_STREAM" if is_cover else "EXTRA_VIDEO_STREAM",
-                "severity": "MEDIUM",
+                "severity": "LOW" if is_cover else "MEDIUM",
                 "summary": (
                     f"Embedded cover-art stream #{extra_v['stream_index']} ({extra_v['codec_name']}) "
                     "can break Roku Direct Play detection."
@@ -1079,8 +1083,7 @@ def evaluate_video_and_build_plan(
             )
         else:
             stripped_sub_count += 1
-            if not origin.review_required:
-                needs_remux = True
+            # Extra/foreign subtitles are stripped when remuxing, but do not force a Direct-Play-ready file to remux.
             stripped_streams.append(
                 {
                     "stream_index": int(sub["stream_index"]),

@@ -306,6 +306,49 @@ def verify_remux_output(
     }
 
 
+VIDEO_SWAP_PREFS_PATH = Path("/data/video_swap_prefs.json")
+
+
+def get_auto_wipe_backup_pref() -> bool:
+    try:
+        if VIDEO_SWAP_PREFS_PATH.is_file():
+            data = json.loads(VIDEO_SWAP_PREFS_PATH.read_text(encoding="utf-8"))
+            return bool(data.get("auto_wipe_backup_after_swap", False))
+    except Exception:
+        pass
+    return False
+
+
+def set_auto_wipe_backup_pref(enabled: bool) -> dict[str, bool]:
+    VIDEO_SWAP_PREFS_PATH.parent.mkdir(parents=True, exist_ok=True)
+    payload = {"auto_wipe_backup_after_swap": bool(enabled)}
+    VIDEO_SWAP_PREFS_PATH.write_text(json.dumps(payload, indent=2), encoding="utf-8")
+    return payload
+
+
+def purge_all_video_backups(*, db_path: Path) -> dict[str, Any]:
+    jobs = list_video_jobs(limit=500, db_path=db_path)
+    purged = 0
+    reclaimed = 0
+    for j in jobs.get("items", []):
+        if j.get("can_delete_backup") and j.get("id"):
+            try:
+                res = delete_job_backup(int(j["id"]), db_path=db_path)
+                purged += 1
+                reclaimed += int(res.get("reclaimed_bytes") or 0)
+            except Exception:
+                pass
+    cfg = get_settings()
+    backups_root = cfg.staging_root / "backups"
+    if backups_root.is_dir():
+        for child in backups_root.iterdir():
+            try:
+                if child.is_dir() and not any(child.iterdir()):
+                    child.rmdir()
+            except OSError:
+                pass
+    return {"purged_count": purged, "reclaimed_bytes": reclaimed}
+
 def safe_cross_drive_swap(
     *,
     job_id: int,
@@ -373,9 +416,21 @@ def safe_cross_drive_swap(
         raise
 
     out_stat = dst_confined.stat()
+    final_backup_path: Optional[str] = backup_confined.as_posix()
+    final_backup_size = backup_size
+    if int(out_stat.st_size) > 0 and get_auto_wipe_backup_pref():
+        try:
+            if backup_confined.is_file():
+                backup_confined.unlink()
+            if backup_dir.is_dir() and not any(backup_dir.iterdir()):
+                backup_dir.rmdir()
+            final_backup_path = None
+            final_backup_size = 0
+        except OSError:
+            pass
     return {
-        "backup_path": backup_confined.as_posix(),
-        "backup_size_bytes": backup_size,
+        "backup_path": final_backup_path,
+        "backup_size_bytes": final_backup_size,
         "target_output_path": dst_confined.as_posix(),
         "output_size_bytes": int(out_stat.st_size),
         "new_mtime_ns": int(out_stat.st_mtime_ns),

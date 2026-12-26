@@ -258,14 +258,14 @@ export function SettingsIntegrations({
       >
         <div className="flex flex-wrap items-center justify-between gap-3">
           <p className="text-[12px] text-muted-foreground max-w-[54ch]">
-            After applying Music tag batches, run a library scan in Composer/Control4 and clear the pending counter here.
+            Rebuilds MM_Clean_Music.c4p from Sincavage_Greenville.c4p + Media Medic tags and clears the pending counter automatically.
           </p>
           <button
             type="button"
             onClick={onMarkControl4Scanned}
             className="fluent-btn-secondary h-[32px] px-3 text-[12px] font-medium cursor-pointer"
           >
-            Mark Control4 Scanned
+            Rebuild Control4 Music DB
           </button>
         </div>
       </FluentExpander>

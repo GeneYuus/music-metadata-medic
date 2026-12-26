@@ -1,10 +1,11 @@
-import {CheckCheck, RefreshCw, Search} from 'lucide-react';
+import {CheckCheck, Play, RefreshCw, Search} from 'lucide-react';
 import {useCallback, useEffect, useMemo, useState} from 'react';
 import {ProposalCard} from '../components/ProposalCard';
 import {FluentToggleSwitch} from '../components/FluentControls';
 import {useTriageShortcuts} from '../hooks/useTriageShortcuts';
 import {
   batchApproveProposals,
+  executeBatch,
   fetchProposals,
   generateProposals,
   patchProposal,
@@ -67,6 +68,7 @@ export function TriageQueue({
   const [generating, setGenerating] = useState(false);
   const [busyId, setBusyId] = useState<number | null>(null);
   const [batchBusy, setBatchBusy] = useState(false);
+  const [applyingBatch, setApplyingBatch] = useState(false);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const [noticeMessage, setNoticeMessage] = useState<string | null>(null);
 
@@ -175,16 +177,23 @@ export function TriageQueue({
     [editingId, loadQueue],
   );
 
+  const visiblePendingIds = useMemo(
+    () => proposals.filter((p) => p.status === 'pending').map((p) => p.id),
+    [proposals],
+  );
+  const readyToApplyCount = counts.approved + counts.edited;
+
   const handleBatchApprove = useCallback(async () => {
-    if (visibleBatchEligibleIds.length === 0 || batchBusy) return;
+    const ids = visiblePendingIds;
+    if (ids.length === 0 || batchBusy) return;
     setBatchBusy(true);
     setErrorMessage(null);
     try {
-      const res = await batchApproveProposals(visibleBatchEligibleIds, 95);
+      const res = await batchApproveProposals(ids, 0);
       setCounts(res.counts);
       onCountsChange?.(res.counts);
       setNoticeMessage(
-        `Batch-approved ${res.approved_count} high-confidence mechanical proposal${res.approved_count === 1 ? '' : 's'} (≥ 95%).`,
+        `Approved ${res.approved_count} proposal${res.approved_count === 1 ? '' : 's'}. Click Apply Approved to write tags.`,
       );
       await loadQueue();
     } catch (err) {
@@ -194,7 +203,31 @@ export function TriageQueue({
     } finally {
       setBatchBusy(false);
     }
-  }, [visibleBatchEligibleIds, batchBusy, onCountsChange, loadQueue]);
+  }, [visiblePendingIds, batchBusy, onCountsChange, loadQueue]);
+
+  const handleApplyApproved = useCallback(async () => {
+    if (readyToApplyCount === 0 || applyingBatch) return;
+    setApplyingBatch(true);
+    setErrorMessage(null);
+    setNoticeMessage(`Applying ${readyToApplyCount} approved proposal(s) to audio tags...`);
+    try {
+      const batch = await executeBatch({
+        optimize_artwork: false,
+        mirror_control4: false,
+        relocate_files: false,
+      });
+      setNoticeMessage(
+        `Applied batch #${batch.id} (${batch.status}). Rollback snapshot saved.`,
+      );
+      await loadQueue();
+    } catch (err) {
+      setErrorMessage(
+        err instanceof Error ? err.message : 'Failed to apply approved proposals',
+      );
+    } finally {
+      setApplyingBatch(false);
+    }
+  }, [readyToApplyCount, applyingBatch, loadQueue]);
 
   const toggleExpand = useCallback((id: number) => {
     setExpandedIds((prev) => {
@@ -272,64 +305,42 @@ export function TriageQueue({
           </div>
 
           <div className="flex flex-wrap items-center gap-2 shrink-0">
+            {visiblePendingIds.length > 0 && (
+              <button
+                type="button"
+                disabled={batchBusy || applyingBatch}
+                onClick={() => void handleBatchApprove()}
+                className="inline-flex items-center gap-1.5 border border-success-border bg-success-surface px-3 py-1.5 text-[12px] font-medium text-success hover:opacity-90 whitespace-nowrap shrink-0 cursor-pointer disabled:opacity-50"
+              >
+                <CheckCheck className="h-3.5 w-3.5" aria-hidden="true" />
+                <span>{batchBusy ? 'Approving...' : `Approve All (${visiblePendingIds.length})`}</span>
+              </button>
+            )}
+            {readyToApplyCount > 0 && (
+              <button
+                type="button"
+                disabled={applyingBatch || batchBusy}
+                onClick={() => void handleApplyApproved()}
+                className="inline-flex items-center gap-1.5 border border-accent bg-accent px-3.5 py-1.5 text-[12px] font-medium text-accent-foreground hover:opacity-90 whitespace-nowrap shrink-0 cursor-pointer disabled:opacity-50"
+              >
+                <Play className="h-3.5 w-3.5" aria-hidden="true" />
+                <span>{applyingBatch ? 'Applying...' : `Apply Approved (${readyToApplyCount})`}</span>
+              </button>
+            )}
             <button
               type="button"
-              disabled={generating || !hasScannedLibrary}
+              disabled={generating || !hasScannedLibrary || applyingBatch}
               aria-label="Generate normalization proposals from scanned library"
               onClick={() => void handleGenerate()}
-              className={cn(
-                'archival-tab-transition inline-flex items-center gap-2 border px-3.5 py-1.5 text-[13px] font-medium whitespace-nowrap shrink-0 cursor-pointer',
-                'border-accent bg-accent text-accent-foreground hover:opacity-90 disabled:opacity-50 disabled:cursor-not-allowed',
-              )}
+              className="archival-tab-transition inline-flex items-center gap-1.5 border border-border-side bg-background px-3 py-1.5 text-[12px] font-medium text-foreground hover:border-border-strong whitespace-nowrap shrink-0 cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
             >
               <RefreshCw
                 className={cn('h-3.5 w-3.5', generating && 'animate-spin')}
                 aria-hidden="true"
               />
-              <span>
-                {generating ? 'Generating…' : 'Generate Proposals'}
-              </span>
+              <span>{generating ? 'Refreshing...' : 'Refresh Proposals'}</span>
             </button>
           </div>
-        </div>
-
-        {/* Compact inline keyboard shortcut legend in Triage header */}
-        <div
-          aria-label="Keyboard triage shortcuts"
-          className="flex flex-wrap items-center justify-between gap-x-5 gap-y-1.5 border-t border-border-side pt-3 text-[12px] text-muted-foreground"
-        >
-          <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
-            <span>
-              <kbd className="font-mono font-medium text-foreground">J</kbd>
-              {' / '}
-              <kbd className="font-mono font-medium text-foreground">K</kbd> Navigate
-            </span>
-            <span aria-hidden="true">·</span>
-            <span>
-              <kbd className="font-mono font-medium text-foreground">E</kbd> Diff
-            </span>
-            <span aria-hidden="true">·</span>
-            <span>
-              <kbd className="font-mono font-medium text-foreground">A</kbd> Approve
-            </span>
-            <span aria-hidden="true">·</span>
-            <span>
-              <kbd className="font-mono font-medium text-foreground">S</kbd> Skip
-            </span>
-            <span aria-hidden="true">·</span>
-            <span>
-              <kbd className="font-mono font-medium text-foreground">Shift+A</kbd> Batch ≥ 95%
-            </span>
-            <span aria-hidden="true">·</span>
-            <span>
-              <kbd className="font-mono font-medium text-foreground">Esc</kbd> Close Edit
-            </span>
-          </div>
-          <span className="font-mono text-[11px] tabular-nums text-muted-foreground">
-            {editingId !== null
-              ? 'Shortcuts paused while editing'
-              : 'Dry run — zero audio files modified'}
-          </span>
         </div>
 
         {/* Opt-in enrichment & threshold bar */}
@@ -492,23 +503,6 @@ export function TriageQueue({
                 className="w-full border border-border-side bg-background py-1.5 pl-8 pr-3 text-[12px] text-foreground placeholder:text-muted-foreground focus:border-border-strong"
               />
             </div>
-
-            {visibleBatchEligibleIds.length > 0 && (
-              <button
-                type="button"
-                disabled={batchBusy}
-                onClick={() => void handleBatchApprove()}
-                className="inline-flex items-center gap-1.5 border border-success-border bg-success-surface px-3 py-1.5 text-[12px] font-medium text-success transition-colors hover:opacity-90 whitespace-nowrap shrink-0 cursor-pointer disabled:opacity-50"
-              >
-                <CheckCheck className="h-3.5 w-3.5" aria-hidden="true" />
-                <span>
-                  Batch Approve{' '}
-                  <span className="font-mono tabular-nums">
-                    ({visibleBatchEligibleIds.length})
-                  </span>
-                </span>
-              </button>
-            )}
           </div>
         </div>
 
